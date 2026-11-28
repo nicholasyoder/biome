@@ -205,6 +205,42 @@ uint64_t g_frame_renders_since_log = 0;
 timespec g_frame_last_log{};
 } // namespace
 
+// True if a visible fullscreen window on this output asked for async presentation.
+static bool output_wants_tearing(BiomeOutput *output) {
+    BiomeServer *server = output->server;
+    BiomeToplevel *t;
+    wl_list_for_each(t, &server->toplevels, link) {
+        wlr_surface *surface = toplevel_surface(t);
+        if (surface != nullptr && t->fullscreen && t->scene_tree->node.enabled
+                && t->scene_tree->node.parent == server->layers.fullscreen
+                && toplevel_content_output(t) == output->wlr
+                && wlr_tearing_control_manager_v1_surface_hint_from_surface(server->output_events.tearing, surface)
+                    == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Commits the scene; tears (async flip) when wanted, falling back to vsync if the backend rejects it.
+static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_output) {
+    if (!output_wants_tearing(output)) {
+        return wlr_scene_output_commit(scene_output, nullptr);
+    }
+    wlr_output_state state;
+    wlr_output_state_init(&state);
+    bool rendered = wlr_scene_output_build_state(scene_output, &state, nullptr);
+    if (rendered) {
+        state.tearing_page_flip = true;
+        if (!wlr_output_test_state(output->wlr, &state)) {
+            state.tearing_page_flip = false;
+        }
+        rendered = wlr_output_commit_state(output->wlr, &state);
+    }
+    wlr_output_state_finish(&state);
+    return rendered;
+}
+
 // Called whenever this output has a frame scheduled and ready (not
 // unconditionally at the refresh rate - see the damage-driven note below).
 static void output_frame(wl_listener *listener, void *data) {
@@ -220,7 +256,7 @@ static void output_frame(wl_listener *listener, void *data) {
     if (scene_output == nullptr) {
         return; // disabled: out of the layout, no scene output
     }
-    bool rendered = wlr_scene_output_commit(scene_output, nullptr);
+    bool rendered = output_commit_scene(output, scene_output);
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(scene_output, &now);

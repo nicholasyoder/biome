@@ -223,6 +223,7 @@ struct BiomeOutputEvents {
     BiomeServer *server = nullptr;
     wl_listener new_output = {};
     wl_listener layout_change = {};
+    wlr_tearing_control_manager_v1 *tearing = nullptr;
 };
 
 // core/output_management.cpp: wlr-output-management.
