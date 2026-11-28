@@ -224,8 +224,6 @@ void grant_keyboard_focus_to_non_toplevel(BiomeServer *server, wlr_surface *surf
         keyboard ? &keyboard->modifiers : nullptr);
 }
 
-static wlr_output *toplevel_content_output(BiomeToplevel *toplevel);
-
 // Only the topmost window on an output may sit in layers.fullscreen: focusing
 // another window drops that output's fullscreen ones to layers.toplevels (as
 // Mutter/KWin do), so Alt-Tab and transient dialogs can come above them.
@@ -363,7 +361,7 @@ static wlr_output *cursor_output(BiomeServer *server) {
 }
 
 // The output the toplevel's visible content currently overlaps the most.
-static wlr_output *toplevel_content_output(BiomeToplevel *toplevel) {
+wlr_output *toplevel_content_output(BiomeToplevel *toplevel) {
     double vis_x = toplevel->scene_tree->node.x + decoration_border_width(toplevel, toplevel->maximized);
     double vis_y = toplevel->scene_tree->node.y + decoration_titlebar_height(toplevel, toplevel->maximized);
     wlr_box geo;

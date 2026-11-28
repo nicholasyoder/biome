@@ -298,6 +298,9 @@ wlr_scene_tree *toplevel_layer(const BiomeToplevel *toplevel);
 // Moves the toplevel between layers.toplevels and layers.above (and raises it).
 void set_toplevel_always_on_top(BiomeToplevel *toplevel, bool always_on_top);
 
+// The output the toplevel's visible content overlaps the most.
+wlr_output *toplevel_content_output(BiomeToplevel *toplevel);
+
 // Fills the whole output, undecorated, above the layer-shell layers.
 // output: the client's choice if in the layout, else the one it mostly overlaps.
 void set_toplevel_fullscreen(BiomeToplevel *toplevel, bool fullscreen, wlr_output *output = nullptr);
