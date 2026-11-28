@@ -327,6 +327,27 @@ on the same tick.
 - An unstarted fade has a zero `fade_start`. `elapsed_fraction()` returns 0 for
   it, so cancelling during warmup fades out from 0, not 1.
 
+## Layer-shell fade config
+
+Layer-shell surfaces fade in/out compositor-side (per-frame
+`wlr_scene_buffer_set_opacity()`) for the namespaces in `Biome.conf`
+`[LayerShell] fadingNamespaces=` (comma list; empty = none). Code:
+`core/fade_config.*`, `desktop/layer_shell.cpp`.
+
+- Why compositor-side: Wayland has no whole-surface alpha. `setWindowOpacity()`
+  is a no-op under QtWayland, and client-side opacity animation of a full-screen
+  surface stutters (full buffer recommit per frame). Cheap small widgets can
+  still animate client-side.
+
+## Decoration and scan-out notes
+
+- Decoration state is cached on `BiomeToplevel`; re-rendering the window-sized
+  QImage on every `xdg_toplevel_commit` blocked the single-threaded loop.
+- wlroots DEBUG lines `Failed to get DMA-BUF from buffer` / `Failed to import
+  buffer for scan-out` are expected: the CPU-rendered decoration/switcher buffer
+  (`kDecorationBufferImpl`) has neither dmabuf nor shm, so direct scan-out falls
+  back to compositing.
+
 ## Screencopy (`desktop/foreign_toplevel.cpp`)
 
 wlroots implements `wlr-screencopy-unstable-v1` entirely; Biome only creates
