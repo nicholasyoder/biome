@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Honour `[Theme] accent` in `Biome.conf` (reloaded live) so the Alt-Tab and window-snap highlights follow a custom accent colour
   - Fix window icon lookup picking a `NoDisplay=true` desktop entry over a visible app matching by `StartupWMClass`
   - Window icons and cursors now reload live: switching the icon theme (via the active Qt platform theme or GTK3 fallback) updates open title bars and Alt-Tab without restarting, windows that set their app ID/class or X11 icon late pick it up live, and cursor theme/size changes prefer `~/.icons/default/index.theme` and also refresh the Xwayland cursor
   - Add tearing-control-v1: fullscreen games and video players that ask for it get immediate (tearing) presentation for lower latency

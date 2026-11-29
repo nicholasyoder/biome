@@ -481,7 +481,7 @@ dependency `forest-theme-devel`, no runtime dependency). Layers without
 `builtin.qss`. An external theme replaces the built-in one, it isn't layered
 over it.
 
-The theme's `[Palette]` is applied to the app palette, and `theme.cpp` prepends
+The theme's `[Palette]` is applied to the app palette (with optional `[Theme] accent=` overriding `highlight`), and `theme.cpp` prepends
 palette-derived QSS defaults (currently the snap/Alt-Tab highlight, from
 `highlight`) that a layer's `biome.css` can override. The built-in theme keeps
 Qt's default palette and its own hardcoded highlight.

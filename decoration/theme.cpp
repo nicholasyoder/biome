@@ -41,19 +41,20 @@ QString read_file(const QString &path) {
 
 // Applies the theme's [Palette] to the app and returns QSS defaults derived
 // from it, prepended so a layer's biome.css can still override them.
-QString apply_palette(const QString &dir, const QStringList &layers) {
+QString apply_palette(const QString &dir, const QStringList &layers, const QColor &accent) {
     bool found = false;
-    const QPalette pal = foresttheme::palette(dir, layers, QApplication::style()->standardPalette(), &found);
+    QPalette pal = foresttheme::palette(dir, layers, QApplication::style()->standardPalette(), &found);
     if (!found) {
         return {};
     }
+    foresttheme::applyAccent(pal, accent);
     QApplication::setPalette(pal);
     const QColor hl = pal.color(QPalette::Highlight);
     return QString("QFrame#biomeSwitcherHighlight { background: rgba(%1, %2, %3, 15%); border-color: rgb(%1, %2, %3); }\n")
         .arg(hl.red()).arg(hl.green()).arg(hl.blue());
 }
 
-QString external_stylesheet(const QString &dir, const QString &name) {
+QString external_stylesheet(const QString &dir, const QString &name, const QColor &accent) {
     if (!QFileInfo::exists(QDir(dir).filePath(name + "/theme.conf"))) {
         qWarning("biome: theme '%s' not found in %s", qPrintable(name), qPrintable(dir));
         return {};
@@ -65,18 +66,18 @@ QString external_stylesheet(const QString &dir, const QString &name) {
         qWarning("biome: theme '%s' has no biome.css/shared.css layers", qPrintable(name));
         return {};
     }
-    return apply_palette(dir, layers) + sheet;
+    return apply_palette(dir, layers, accent) + sheet;
 }
 
 } // namespace
 
-void load_decoration_theme(const QString &dir, const QString &name) {
+void load_decoration_theme(const QString &dir, const QString &name, const QColor &accent) {
     ensure_decoration_resources_registered();
 
     QApplication::setPalette(QApplication::style()->standardPalette()); // drop a previous theme's palette
     QString stylesheet;
     if (!dir.isEmpty() && !name.isEmpty()) {
-        stylesheet = external_stylesheet(dir, name);
+        stylesheet = external_stylesheet(dir, name, accent);
     }
     if (stylesheet.isEmpty()) {
         stylesheet = read_file(kBuiltinPath);
