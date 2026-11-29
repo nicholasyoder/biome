@@ -47,8 +47,6 @@ session logs or design discussion.
 
 Pairs with Forest 0.12.0.
 
-- **Theme/cursor/icon watchers** ([detail](review-2026-11.md#watchers)). One watch helper;
-  qt6ct.conf reload; app-icon caches.
 - **Theme-format version coupling** ([detail](review-2026-11.md#theme-coupling)). Versioned
   `ForestTheme` dependency; regenerate `builtin.qss` after Forest 0.12.0's
   CSS consolidation.

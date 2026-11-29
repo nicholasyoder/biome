@@ -17,8 +17,6 @@
 #include "core/pointer_constraints.h"
 #include "core/qt_glib_bridge.h"
 #include "core/server.h"
-#include "decoration/theme.h"
-#include "desktop/app_icon.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/ext_workspace.h"
 #include "desktop/foreign_toplevel.h"
@@ -30,7 +28,6 @@
 #include "desktop/xdg_activation.h"
 #include "desktop/xdg_shell.h"
 #include "desktop/xwayland_shell.h"
-#include "core/config.h"
 #include "ipc/cursor_theme_watcher.h"
 #include "ipc/theme_watcher.h"
 #include "ipc/global_shortcuts_portal.h"
@@ -94,6 +91,8 @@ int handle_signal_pipe(int fd, uint32_t, void *data) {
 // (whose output_destroy() still needs the scene, cursor and renderer) goes
 // before the rest, once nothing listens for new devices.
 void teardown(BiomeServer &server) {
+    theme_watcher_finish(&server);
+    cursor_theme_watcher_finish(&server);
     wl_display_destroy_clients(server.display);
     xwayland_finish(&server);
     input_finish(&server);
@@ -166,9 +165,6 @@ int main(int argc, char *argv[]) {
     QApplication qt_app(qt_argc, qt_argv);
 
     BiomeServer server;
-    biome_decoration::load_decoration_theme(
-        biome_config().value("Theme/dir").toString(), biome_config().value("Theme/name").toString());
-    init_icon_theme();
     server.display = wl_display_create();
     // Bridges Qt's GLib-backed dispatcher into wl_event_loop so Qt/QtDBus
     // dispatch fd-driven off Biome's own loop. Called this early so it's live

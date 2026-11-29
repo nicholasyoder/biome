@@ -10,6 +10,7 @@
 #include "desktop/xdg_activation.h"
 #include "desktop/window_menu.h"
 #include "desktop/xdg_shell.h"
+#include "desktop/xwayland_shell.h"
 
 #include <algorithm>
 #include <linux/input-event-codes.h>
@@ -32,26 +33,11 @@ static void server_cursor_pinch_end(wl_listener *listener, void *data);
 static void server_cursor_hold_begin(wl_listener *listener, void *data);
 static void server_cursor_hold_end(wl_listener *listener, void *data);
 
-// wlr_xcursor_theme_load(NULL, size) falls back to the literal theme name
-// "default" (resolved via ~/.icons/default/index.theme's Inherits= line) -
-// it does not consult XCURSOR_THEME itself, so that env var is read here to
-// match the convention every other wlroots compositor (sway, river,
-// Hyprland) follows for clients that rely on it directly.
-static uint32_t xcursor_size_from_env() {
-    const char *size_env = getenv("XCURSOR_SIZE");
-    if (size_env == nullptr) {
-        return 24;
-    }
-    int parsed = atoi(size_env);
-    return parsed > 0 ? static_cast<uint32_t>(parsed) : 24;
-}
-
 void cursor_init(BiomeServer *server) {
     server->pointer.server = server;
     server->cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
-    server->cursor_mgr = wlr_xcursor_manager_create(getenv("XCURSOR_THEME"), xcursor_size_from_env());
-    wlr_xcursor_manager_load(server->cursor_mgr, 1);
+    // server->cursor_mgr is created by cursor_theme_watcher_init().
 
     server->grab.mode = BiomeCursorMode::Passthrough;
     server->pointer.motion.notify = server_cursor_motion;
@@ -86,7 +72,10 @@ void cursor_init(BiomeServer *server) {
 }
 
 void cursor_finish(BiomeServer *server) {
-    wlr_xcursor_manager_destroy(server->cursor_mgr);
+    if (server->cursor_mgr != nullptr) {
+        wlr_xcursor_manager_destroy(server->cursor_mgr);
+        server->cursor_mgr = nullptr;
+    }
     wl_list_remove(&server->pointer.motion.link);
     wl_list_remove(&server->pointer.motion_absolute.link);
     wl_list_remove(&server->pointer.button.link);
@@ -112,18 +101,16 @@ void cursor_set_xcursor(BiomeServer *server, const char *name) {
 void cursor_reload_theme(BiomeServer *server, const char *theme, uint32_t size) {
     wlr_xcursor_manager *new_mgr = wlr_xcursor_manager_create(theme, size);
     wlr_xcursor_manager_load(new_mgr, 1);
-    // wlr_cursor keeps the manager pointer; re-point it before freeing the old one.
-    // Empty name = a client surface is showing, which doesn't reference the manager.
+    // Re-point wlr_cursor and Xwayland before destroying the old manager.
     wlr_xcursor_manager *old_mgr = server->cursor_mgr;
     server->cursor_mgr = new_mgr;
     if (server->pointer.xcursor_name[0] != '\0') {
         wlr_cursor_set_xcursor(server->cursor, new_mgr, server->pointer.xcursor_name);
     }
-    wlr_xcursor_manager_destroy(old_mgr);
-    // The pointer's on-screen image only repaints on the next motion event -
-    // matches sway's own historical behavior for its `xcursor_theme`
-    // command (a live compositor-side reload with no forced immediate
-    // redraw), not worth extra plumbing to force here.
+    xwayland_set_cursor(server);
+    if (old_mgr != nullptr) {
+        wlr_xcursor_manager_destroy(old_mgr);
+    }
 }
 
 static void cursor_shape_manager_request_set_shape(wl_listener *listener, void *data) {

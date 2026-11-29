@@ -27,6 +27,8 @@ add_executable(biome
     output_power.cpp
     config.h
     config.cpp
+    cursor_config.h
+    cursor_config.cpp
     output_config.h
     output_config.cpp
     fade_config.h

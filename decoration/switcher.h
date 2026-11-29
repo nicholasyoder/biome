@@ -15,7 +15,7 @@ namespace biome_decoration {
 
 struct SwitcherEntry {
     std::string label; // title, falling back to app_id/class if empty
-    IconImage icon;    // empty (size == 0) shows a generic icon
+    const IconImage *icon = nullptr; // non-owning; null/empty shows a generic icon
     bool urgent = false; // drives #biomeSwitcherIcon[urgent=...]
 };
 

@@ -486,11 +486,49 @@ palette-derived QSS defaults (currently the snap/Alt-Tab highlight, from
 `highlight`) that a layer's `biome.css` can override. The built-in theme keeps
 Qt's default palette and its own hardcoded highlight.
 
-Live reload: `theme_watcher` watches `~/.config/Biome/` (atomic-rename writes),
-re-reads config fresh (`load_biome_config()`), and only on a `Theme/*` change
-calls `reload_decoration_theme()`: restyle, re-layout every frame, keep each
-window's content origin fixed, re-render, then `toplevels_relocate_for_layout`
-to re-fit maximized/fullscreen windows. Drop-in (`/etc`) changes aren't watched.
+Live reload: `theme_watcher` (`ipc/theme_watcher.cpp`) does the initial
+decoration-theme and icon-theme load, then watches `~/.config/Biome/Biome.conf`
+via the shared debounced `watch_path()` helper (`ipc/path_watcher.cpp`, which
+watches the file plus its nearest existing ancestor directory and re-arms on
+every event so missing dirs and atomic renames work). On a `Theme/*` change it
+re-reads `load_biome_config()` and calls `reload_decoration_theme()`: restyle,
+clear `QPixmapCache`, re-layout every frame, keep each window's content origin
+fixed, re-render, then `toplevels_relocate_for_layout` to re-fit
+maximized/fullscreen windows. Drop-in (`/etc`) changes aren't watched.
+
+### Platform theme, icons and fonts (`ipc/theme_watcher.cpp`, `desktop/app_icon.cpp`)
+
+Biome's offscreen `QApplication` inherits `QT_QPA_PLATFORMTHEME` from the
+session (e.g. Forest's `forest` platform-theme plugin), so system fonts and
+icon themes come through standard Qt `QPlatformTheme` without hardcoding any
+shell's config.
+
+- **Icon theme:** if the active `QPlatformTheme` already supplies an installed
+  `QIcon::themeName()`, Biome leaves it alone (calling `QIcon::setThemeName()`
+  would set Qt's user override and block `QIconLoader::updateSystemTheme()`).
+  Otherwise (standalone/bare-TTY without a platform theme) Biome sets XDG icon
+  search paths and falls back to `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`
+  (`Settings/gtk-icon-theme-name`), then `hicolor`, and watches `settings.ini`
+  with `watch_path()`.
+- **Live updates:** an event filter on `qApp` handles `QEvent::ThemeChange`
+  from the platform theme. An icon-theme change clears the app-icon raster
+  cache and `QPixmapCache` and re-resolves every mapped window's icon; a
+  `QApplication::font()` change runs `reload_decoration_theme()`.
+- **App-icon ownership:** `app_icon.cpp` caches `.desktop` rasters in
+  `std::shared_ptr<const IconImage>` handed out without copying pixels;
+  `xdg_toplevel.set_app_id`, `wlr_xwayland_surface.set_class` and `set_icon`
+  re-resolve live.
+
+## Cursor theme contract (`core/cursor_config.cpp`, `ipc/cursor_theme_watcher.cpp`)
+
+`~/.icons/default/index.theme` (`[Icon Theme] Inherits=` and `Size=`, the
+latter a Forest/Biome convention) is authoritative and preferred at startup
+over `XCURSOR_THEME`/`XCURSOR_SIZE`; each env var is only used when its field
+is absent (default size 24). `cursor_theme_watcher_init()` does the initial
+load and watches `index.theme` via `watch_path()`. Reloading swaps
+`server->cursor_mgr`, re-applies the active compositor cursor and refreshes
+Xwayland's default cursor (`xwayland_set_cursor()`) before destroying the old
+manager.
 
 ### Window menu (`decoration/menu.cpp`, `desktop/window_menu.cpp`)
 

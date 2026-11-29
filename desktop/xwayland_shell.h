@@ -20,3 +20,7 @@ void xwayland_finish(BiomeServer *server);
 // Re-parents mapped override-redirect surfaces above a fullscreen window
 // (layers.fullscreen) or back to layers.toplevels. Call after a fullscreen change.
 void unmanaged_update_layers(BiomeServer *server);
+
+// Applies server->cursor_mgr's default cursor to Xwayland (no-op if Xwayland
+// isn't enabled; wlroots queues it if Xwayland hasn't started yet).
+void xwayland_set_cursor(BiomeServer *server);

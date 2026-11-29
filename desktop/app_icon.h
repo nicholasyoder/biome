@@ -1,44 +1,41 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Resolves a window's icon for decoration/'s titlebar and Alt-Tab switcher.
-// Bare xdg-shell carries no icon data, so native Wayland clients are
-// resolved via app_id -> a matching .desktop file -> its Icon= key -> the
-// XDG icon-theme cascade (QIcon::fromTheme()). Xwayland clients supply their
-// own icon via the legacy _NET_WM_ICON X11 property, falling back to the
-// same desktop-file lookup keyed on WM_CLASS when a client doesn't set one.
-//
-// Both resolvers rasterize to one fixed canonical size and cache their
-// result in-process, keyed by app_id/wm_class, since resolution (a
-// directory scan/parse, or an X11 round trip) is too expensive to redo on
-// every render. Callers should resolve once (desktop/toplevel.cpp's
-// toplevel_map) and cache the result on the BiomeToplevel itself.
+// Resolves window icons for decoration/'s titlebar and Alt-Tab switcher.
+// Wayland clients resolve via app_id -> .desktop -> QIcon::fromTheme();
+// Xwayland clients try _NET_WM_ICON first and fall back to WM_CLASS.
+// Desktop-file rasters are cache-owned and shared by pointer across windows.
 
 #pragma once
 
 #include "decoration/renderer.h" // IconImage
 
+#include <QString>
 #include <xcb/xcb_ewmh.h>
 
+#include <memory>
 #include <string>
 
-// Picks and applies (via QIcon::setThemeName()) which installed icon theme
-// resolve_app_id_icon()/resolve_xwayland_icon() below search. Must be called
-// once, early at startup, before either of those - Qt has no ambient way to
-// discover this here since Biome's QApplication is forced onto the
-// offscreen platform and its real target is a bare TTY with no session.
-// See desktop/app_icon.cpp for the search order (qt6ct.conf, then GTK3
-// settings.ini, then "hicolor").
-void init_icon_theme();
+using IconImagePtr = std::shared_ptr<const biome_decoration::IconImage>;
 
-// app_id is spec-recommended to equal its .desktop file's basename; that
-// exact match is tried first before falling back to a scan matching
-// StartupWMClass=. Returns an empty IconImage (size 0) if nothing resolves.
-biome_decoration::IconImage resolve_app_id_icon(const std::string &app_id);
+// Keeps the active QPlatformTheme's icon theme when it supplies an installed
+// one (returning true so Qt's system-theme live reload stays active). Otherwise
+// sets standard XDG search paths and falls back to gtk-3.0/settings.ini ->
+// "hicolor" (returning false).
+bool init_icon_theme();
 
-// Tries the client-supplied _NET_WM_ICON X11 property first (ewmh must
-// already have had xcb_ewmh_init_atoms()/_replies() run on it - see
-// desktop/xwayland_shell.cpp's xwayland_ready handler; pass nullptr to skip
-// straight to the fallback), falling back to the same desktop-file lookup
-// as resolve_app_id_icon() above, keyed on wm_class.
-biome_decoration::IconImage resolve_xwayland_icon(
+// Path of the GTK3 fallback settings file ($XDG_CONFIG_HOME/gtk-3.0/settings.ini).
+QString gtk_icon_settings_path();
+
+// Re-reads gtk-3.0/settings.ini (falling back to "hicolor") and updates
+// QIcon::setThemeName() if changed. Returns true when the theme changed.
+bool apply_gtk_fallback_icon_theme();
+
+// Drops cached app_id rasters and Qt's pixmap cache. Call on icon-theme change.
+void clear_app_icon_cache();
+
+// Cache-owned raster for app_id (null if unresolved).
+IconImagePtr resolve_app_id_icon(const std::string &app_id);
+
+// Client-supplied _NET_WM_ICON if present, else resolve_app_id_icon(wm_class).
+IconImagePtr resolve_xwayland_icon(
     xcb_ewmh_connection_t *ewmh, xcb_window_t window, const std::string &wm_class);

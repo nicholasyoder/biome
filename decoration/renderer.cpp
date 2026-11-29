@@ -56,7 +56,7 @@ RenderedFrame render_widget(QWidget *widget, double scale, const QRect &source) 
 }
 
 bool update_decoration(DecorationFrame *widget, int content_width, int content_height,
-        bool focused, bool urgent, bool maximized, const char *title, const IconImage &icon,
+        bool focused, bool urgent, bool maximized, const char *title, const IconImage *icon,
         Region hovered_region, Region pressed_region) {
     if (widget == nullptr || content_width <= 0 || content_height <= 0) {
         return false;

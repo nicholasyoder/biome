@@ -17,8 +17,8 @@
 
 namespace biome_decoration {
 
-// A window's icon, or hicolor's application-x-executable when it has none.
-QIcon icon_from_image(const IconImage &image);
+// A window's icon, or the current icon theme's application-x-executable when null/empty.
+QIcon icon_from_image(const IconImage *image);
 
 // Forces every widget in root's subtree (root included) to reapply its QSS
 // rules, including qproperty-* values - Qt doesn't re-polish on its own
@@ -122,10 +122,8 @@ public:
     // Drives #biomeFrame[biomeMaximized=...], which may also resize edges.
     void setMaximizedState(bool maximized);
     void setTitle(const QString &title);
-    // Sets the titlebar icon slot (generic icon if empty). icon_button_ is a QToolButton rather than a
-    // QLabel so its rendered size stays QSS-controllable via
-    // qproperty-iconSize.
-    void setIcon(const IconImage &icon);
+    // Sets the titlebar icon slot (generic icon if null/empty).
+    void setIcon(const IconImage *icon);
 
     // Drives real QSS :hover/:pressed pseudo-states on whichever button (if
     // any) matches - region is one of ButtonMinimize/ButtonMaximize/

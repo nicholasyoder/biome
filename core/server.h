@@ -388,6 +388,8 @@ struct BiomeServer {
     BiomeSwitcher switcher;
     struct BiomeKeys *keys = nullptr; // core/keybindings.cpp
     struct BiomeWindowMenu *window_menu = nullptr; // desktop/window_menu.cpp
+    struct BiomeThemeWatcher *theme_watcher = nullptr; // ipc/theme_watcher.cpp
+    struct BiomeCursorWatcher *cursor_watcher = nullptr; // ipc/cursor_theme_watcher.cpp
 };
 
 struct BiomeOutput {

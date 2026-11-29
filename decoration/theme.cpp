@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPalette>
+#include <QPixmapCache>
 #include <QStyle>
 #include <forest-theme/foresttheme.h>
 #include <QStringList>
@@ -81,6 +82,7 @@ void load_decoration_theme(const QString &dir, const QString &name) {
         stylesheet = read_file(kBuiltinPath);
     }
     qApp->setStyleSheet(stylesheet);
+    QPixmapCache::clear();
     invalidate_switcher_highlight();
 }
 

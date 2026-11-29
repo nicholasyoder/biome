@@ -166,7 +166,7 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
 
     biome_decoration::DecorationFrame *widget = toplevel->decoration_frame;
     if (!biome_decoration::update_decoration(widget, width, height,
-            toplevel->focused, toplevel->urgent, render_maximized, title, toplevel->icon,
+            toplevel->focused, toplevel->urgent, render_maximized, title, toplevel->icon.get(),
             toplevel->hovered_region, toplevel->pressed_region)) {
         return;
     }

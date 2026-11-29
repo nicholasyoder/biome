@@ -3,6 +3,8 @@ find_package(Qt6 REQUIRED COMPONENTS Core DBus)
 set(CMAKE_AUTOMOC ON)
 
 add_library(biome_ipc STATIC
+    path_watcher.h
+    path_watcher.cpp
     cursor_theme_watcher.h
     cursor_theme_watcher.cpp
     theme_watcher.h
