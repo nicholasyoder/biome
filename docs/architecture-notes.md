@@ -536,7 +536,7 @@ A real `QMenu` rendered offscreen like the switcher (transparent `MenuRoot`
 parent, `Qt::Widget` flags, hover via `setActiveAction`); the compositor does
 all input. Its QSS comes from each theme layer's `shared.css`, the same file
 Forest's `fstyleloader` appends to every app's stylesheet, so menu styling is
-defined once (anything else both should style identically goes there too). `theme.cpp` loads `shared.css` after `biome.css` per layer; an
+defined once (anything else both should style identically goes there too). `theme.cpp` loads `shared.css` after the `biome.css` layers; an
 external theme without one gets unstyled menus. `builtin.qss` carries a copy.
 
 - Modal: while open, `cursor.cpp` and `input.cpp` consume pointer/keyboard

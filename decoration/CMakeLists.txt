@@ -1,5 +1,5 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
-find_package(ForestTheme REQUIRED)
+find_package(ForestTheme 0.11 REQUIRED)
 
 set(CMAKE_AUTOMOC ON)
 

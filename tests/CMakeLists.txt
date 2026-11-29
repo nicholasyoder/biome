@@ -57,6 +57,13 @@ target_include_directories(app_icon_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(app_icon_test PRIVATE Qt6::Core Qt6::Gui PkgConfig::XCB_EWMH)
 add_test(NAME app_icon COMMAND app_icon_test)
 
+add_executable(theme_test
+    theme_test.cpp
+)
+target_include_directories(theme_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(theme_test PRIVATE biome_decoration)
+add_test(NAME theme COMMAND theme_test)
+
 # Headless integration scenarios (tests/integration/run.sh).
 find_program(DBUS_RUN_SESSION dbus-run-session)
 option(BIOME_INTEGRATION_TESTS "Headless biome integration tests (needs dbus-run-session)" ON)

@@ -47,9 +47,6 @@ session logs or design discussion.
 
 Pairs with Forest 0.12.0.
 
-- **Theme-format version coupling** ([detail](review-2026-11.md#theme-coupling)). Versioned
-  `ForestTheme` dependency; regenerate `builtin.qss` after Forest 0.12.0's
-  CSS consolidation.
 - **`wp_presentation`** (presentation-time) — frame-timing feedback for
   vsync-aware scheduling in video players/games/toolkits.
 
