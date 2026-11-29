@@ -10,6 +10,7 @@
 #include "decoration/renderer.h" // IconImage
 
 #include <QString>
+#include <QStringList>
 #include <xcb/xcb_ewmh.h>
 
 #include <memory>
@@ -32,6 +33,9 @@ bool apply_gtk_fallback_icon_theme();
 
 // Drops cached app_id rasters and Qt's pixmap cache. Call on icon-theme change.
 void clear_app_icon_cache();
+
+// Resolves an app_id/WM_CLASS to a .desktop file across XDG application dirs.
+QString find_desktop_file(const QString &app_id, const QStringList &app_dirs);
 
 // Cache-owned raster for app_id (null if unresolved).
 IconImagePtr resolve_app_id_icon(const std::string &app_id);

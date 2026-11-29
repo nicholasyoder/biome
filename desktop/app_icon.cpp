@@ -9,7 +9,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QPixmapCache>
-#include <QSettings>
+#include <QSet>
 #include <QStandardPaths>
 #include <QString>
 #include <QStringList>
@@ -26,7 +26,10 @@ constexpr int kIconRasterSize = 96;
 
 QStringList data_dirs() {
     QStringList dirs;
-    dirs << QDir::homePath() + "/.local/share";
+    const char *data_home = std::getenv("XDG_DATA_HOME");
+    dirs << ((data_home != nullptr && data_home[0] != '\0')
+        ? QString::fromLocal8Bit(data_home)
+        : (QDir::homePath() + QStringLiteral("/.local/share")));
     const char *env = std::getenv("XDG_DATA_DIRS");
     QString value = (env != nullptr && env[0] != '\0')
         ? QString::fromLocal8Bit(env)
@@ -35,38 +38,65 @@ QStringList data_dirs() {
     return dirs;
 }
 
-QString find_desktop_file_exact(const QString &id) {
+QStringList application_dirs() {
+    QStringList dirs;
     for (const QString &dir : data_dirs()) {
-        QString path = dir + "/applications/" + id + ".desktop";
-        if (QFileInfo::exists(path)) {
-            return path;
-        }
+        dirs << dir + QStringLiteral("/applications");
     }
-    return QString();
+    return dirs;
 }
 
-// Non-recursive fallback matching StartupWMClass=.
-QString find_desktop_file_by_wm_class(const QString &id) {
-    for (const QString &dir : data_dirs()) {
-        QDir applications_dir(dir + "/applications");
-        if (!applications_dir.exists()) {
+struct DesktopEntry {
+    QString icon;
+    QString startup_wm_class;
+    bool no_display = false;
+    bool hidden = false;
+};
+
+DesktopEntry read_desktop_entry(const QString &path) {
+    DesktopEntry entry;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return entry;
+    }
+    bool in_entry = false;
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith('#')) {
             continue;
         }
-        const QFileInfoList entries =
-            applications_dir.entryInfoList(QStringList() << "*.desktop", QDir::Files);
-        for (const QFileInfo &entry : entries) {
-            QSettings settings(entry.absoluteFilePath(), QSettings::IniFormat);
-            if (settings.value("Desktop Entry/StartupWMClass").toString() == id) {
-                return entry.absoluteFilePath();
+        if (line.startsWith('[') && line.endsWith(']')) {
+            if (in_entry) {
+                break;
             }
+            in_entry = (line == QLatin1String("[Desktop Entry]"));
+            continue;
+        }
+        if (!in_entry) {
+            continue;
+        }
+        const qsizetype eq = line.indexOf('=');
+        if (eq <= 0) {
+            continue;
+        }
+        const QString key = line.left(eq).trimmed();
+        const QString val = line.mid(eq + 1).trimmed();
+        if (key == QLatin1String("Icon")) {
+            entry.icon = val;
+        } else if (key == QLatin1String("StartupWMClass")) {
+            entry.startup_wm_class = val;
+        } else if (key == QLatin1String("NoDisplay")) {
+            entry.no_display = (val.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+        } else if (key == QLatin1String("Hidden")) {
+            entry.hidden = (val.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
         }
     }
-    return QString();
+    return entry;
 }
 
 QIcon icon_from_desktop_file(const QString &path) {
-    QSettings settings(path, QSettings::IniFormat);
-    QString icon_value = settings.value("Desktop Entry/Icon").toString();
+    const QString icon_value = read_desktop_entry(path).icon;
     if (icon_value.isEmpty()) {
         return QIcon();
     }
@@ -188,6 +218,98 @@ void clear_app_icon_cache() {
     QPixmapCache::clear();
 }
 
+QString find_desktop_file(const QString &app_id, const QStringList &app_dirs) {
+    QString id = app_id;
+    if (id.endsWith(QLatin1String(".desktop"))) {
+        id.chop(8);
+    }
+    if (id.isEmpty()) {
+        return {};
+    }
+
+    // Prefer visible entries over NoDisplay=true so a visible StartupWMClass
+    // match beats a hidden system entry sharing the same bare app_id.
+    QString nodisplay_exact;
+    if (!id.contains('/') && !id.contains('\\')) {
+        QStringList exact_names{id + QStringLiteral(".desktop")};
+        const QString lower = id.toLower() + QStringLiteral(".desktop");
+        if (lower != exact_names.first()) {
+            exact_names.append(lower);
+        }
+        for (const QString &filename : exact_names) {
+            for (const QString &dir : app_dirs) {
+                const QString path = dir + QLatin1Char('/') + filename;
+                if (!QFileInfo::exists(path)) {
+                    continue;
+                }
+                const DesktopEntry entry = read_desktop_entry(path);
+                if (!entry.hidden) {
+                    if (!entry.no_display) {
+                        return path;
+                    }
+                    if (nodisplay_exact.isEmpty()) {
+                        nodisplay_exact = path;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    QString visible_wm_ci;
+    QString nodisplay_wm_exact;
+    QString nodisplay_wm_ci;
+    QSet<QString> seen_names;
+    for (const QString &dir : app_dirs) {
+        QDir applications_dir(dir);
+        if (!applications_dir.exists()) {
+            continue;
+        }
+        const QFileInfoList entries = applications_dir.entryInfoList(
+            QStringList{QStringLiteral("*.desktop")}, QDir::Files, QDir::Name);
+        for (const QFileInfo &info : entries) {
+            const QString name = info.fileName();
+            if (seen_names.contains(name)) {
+                continue;
+            }
+            seen_names.insert(name);
+            const DesktopEntry entry = read_desktop_entry(info.absoluteFilePath());
+            if (entry.hidden || entry.startup_wm_class.isEmpty()) {
+                continue;
+            }
+            const bool exact_wm = (entry.startup_wm_class == id);
+            if (!exact_wm && entry.startup_wm_class.compare(id, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            if (!entry.no_display) {
+                if (exact_wm) {
+                    return info.absoluteFilePath();
+                }
+                if (visible_wm_ci.isEmpty()) {
+                    visible_wm_ci = info.absoluteFilePath();
+                }
+            } else if (exact_wm) {
+                if (nodisplay_wm_exact.isEmpty()) {
+                    nodisplay_wm_exact = info.absoluteFilePath();
+                }
+            } else if (nodisplay_wm_ci.isEmpty()) {
+                nodisplay_wm_ci = info.absoluteFilePath();
+            }
+        }
+    }
+
+    if (!visible_wm_ci.isEmpty()) {
+        return visible_wm_ci;
+    }
+    if (!nodisplay_exact.isEmpty()) {
+        return nodisplay_exact;
+    }
+    if (!nodisplay_wm_exact.isEmpty()) {
+        return nodisplay_wm_exact;
+    }
+    return nodisplay_wm_ci;
+}
+
 IconImagePtr resolve_app_id_icon(const std::string &app_id) {
     if (app_id.empty()) {
         return nullptr;
@@ -197,11 +319,7 @@ IconImagePtr resolve_app_id_icon(const std::string &app_id) {
         return cached->second;
     }
 
-    QString id = QString::fromStdString(app_id);
-    QString path = find_desktop_file_exact(id);
-    if (path.isEmpty()) {
-        path = find_desktop_file_by_wm_class(id);
-    }
+    const QString path = find_desktop_file(QString::fromStdString(app_id), application_dirs());
 
     IconImagePtr result;
     if (!path.isEmpty()) {

@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Fix window icon lookup picking a `NoDisplay=true` desktop entry over a visible app matching by `StartupWMClass`
   - Window icons and cursors now reload live: switching the icon theme (via the active Qt platform theme or GTK3 fallback) updates open title bars and Alt-Tab without restarting, windows that set their app ID/class or X11 icon late pick it up live, and cursor theme/size changes prefer `~/.icons/default/index.theme` and also refresh the Xwayland cursor
   - Add tearing-control-v1: fullscreen games and video players that ask for it get immediate (tearing) presentation for lower latency
   - Touchscreen support: apps that handle touch get it natively (multi-touch, drag-and-drop, dragging a client-drawn title bar), and taps elsewhere act as left clicks, so title bars, window buttons and the window menu work by touch. Each touchscreen is matched to its monitor automatically, rotation included; when that's unclear, Biome asks you to tap a target on the touchscreen once and remembers the answer

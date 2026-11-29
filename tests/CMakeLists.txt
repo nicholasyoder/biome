@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui)
 
 add_executable(output_arrange_test
     output_arrange_test.cpp
@@ -47,6 +47,15 @@ add_executable(path_watcher_test
 target_include_directories(path_watcher_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(path_watcher_test PRIVATE Qt6::Core)
 add_test(NAME path_watcher COMMAND path_watcher_test)
+
+pkg_check_modules(XCB_EWMH REQUIRED IMPORTED_TARGET xcb-ewmh)
+add_executable(app_icon_test
+    app_icon_test.cpp
+    ${CMAKE_SOURCE_DIR}/desktop/app_icon.cpp
+)
+target_include_directories(app_icon_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(app_icon_test PRIVATE Qt6::Core Qt6::Gui PkgConfig::XCB_EWMH)
+add_test(NAME app_icon COMMAND app_icon_test)
 
 # Headless integration scenarios (tests/integration/run.sh).
 find_program(DBUS_RUN_SESSION dbus-run-session)
