@@ -7,17 +7,20 @@
 //   lock                  lock; a lock surface per output; logs enter/key
 //   power on|off          set every output's DPMS mode, then exit
 //   workspaces <id>       list ext-workspace handles, activate <id>, report the result
+//   presentation          check wp_presentation clock_id, discarded and presented feedback
 #define _GNU_SOURCE
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
+#include "presentation-time-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -35,6 +38,10 @@ static struct zwlr_output_power_manager_v1 *power_manager;
 static struct wl_seat *seat;
 static struct ext_workspace_manager_v1 *workspace_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
+static struct wp_presentation *presentation;
+static uint32_t presentation_version;
+static uint32_t presentation_clock_id;
+static int have_clock_id;
 static struct ext_session_lock_v1 *lock;
 static const char *mode;
 static int started;
@@ -236,6 +243,41 @@ static void wm_finished(void *d, struct ext_workspace_manager_v1 *m) { (void)d; 
 static const struct ext_workspace_manager_v1_listener workspace_manager_listener = {wm_group, wm_workspace, wm_done,
                                                                                     wm_finished};
 
+// ---- wp_presentation ----
+static void pres_clock_id(void *d, struct wp_presentation *p, uint32_t clk_id) {
+    (void)d; (void)p;
+    presentation_clock_id = clk_id;
+    have_clock_id = 1;
+}
+static const struct wp_presentation_listener presentation_listener = {pres_clock_id};
+
+static int pres_done;
+static void fb_sync_output(void *d, struct wp_presentation_feedback *fb, struct wl_output *o) {
+    (void)fb;
+    const char *name = "unknown";
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs[i].wl == o) {
+            name = outputs[i].name;
+            break;
+        }
+    }
+    say("%s sync_output %s", (const char *)d, name);
+}
+static void fb_presented(void *d, struct wp_presentation_feedback *fb, uint32_t tv_sec_hi, uint32_t tv_sec_lo,
+                         uint32_t tv_nsec, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+    (void)seq_hi; (void)seq_lo; (void)flags;
+    uint64_t sec = ((uint64_t)tv_sec_hi << 32) | tv_sec_lo;
+    say("%s presented sec=%llu nsec=%u refresh=%u", (const char *)d, (unsigned long long)sec, tv_nsec, refresh);
+    wp_presentation_feedback_destroy(fb);
+    pres_done++;
+}
+static void fb_discarded(void *d, struct wp_presentation_feedback *fb) {
+    say("%s discarded", (const char *)d);
+    wp_presentation_feedback_destroy(fb);
+    pres_done++;
+}
+static const struct wp_presentation_feedback_listener fb_listener = {fb_sync_output, fb_presented, fb_discarded};
+
 // ---- registry ----
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     (void)d;
@@ -256,6 +298,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         ext_workspace_manager_v1_add_listener(workspace_manager, &workspace_manager_listener, NULL);
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) {
         decoration_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    } else if (!strcmp(iface, wp_presentation_interface.name)) {
+        presentation_version = v;
+        presentation = wl_registry_bind(r, name, &wp_presentation_interface, v < 2 ? v : 2);
+        wp_presentation_add_listener(presentation, &presentation_listener, NULL);
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -375,6 +421,48 @@ static int run_workspaces(const char *activate_id) {
     return 0;
 }
 
+static int run_presentation(void) {
+    if (!presentation || !have_clock_id) {
+        fprintf(stderr, "wp_presentation missing\n");
+        return 1;
+    }
+    say("presentation version=%u clock=%s", presentation_version,
+        presentation_clock_id == CLOCK_MONOTONIC ? "monotonic" : "other");
+
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    wait_configure(s);
+    wl_surface_attach(s, make_buffer(400, 300, 0xff40a040), 0, 0);
+    wl_surface_commit(s);
+    wl_display_roundtrip(display);
+
+    // Two back-to-back commits in one flush: the first is superseded (discarded),
+    // the second is sampled on the next frame (sync_output + presented).
+    struct wl_buffer *buf1 = make_buffer(400, 300, 0xff804040);
+    struct wl_buffer *buf2 = make_buffer(400, 300, 0xff404080);
+
+    struct wp_presentation_feedback *fb1 = wp_presentation_feedback(presentation, s);
+    wp_presentation_feedback_add_listener(fb1, &fb_listener, "superseded");
+    wl_surface_attach(s, buf1, 0, 0);
+    wl_surface_damage(s, 0, 0, 400, 300);
+    wl_surface_commit(s);
+
+    struct wp_presentation_feedback *fb2 = wp_presentation_feedback(presentation, s);
+    wp_presentation_feedback_add_listener(fb2, &fb_listener, "shown");
+    wl_surface_attach(s, buf2, 0, 0);
+    wl_surface_damage(s, 0, 0, 400, 300);
+    wl_surface_commit(s);
+
+    while (pres_done < 2) {
+        if (wl_display_dispatch(display) < 0) return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s win|panel|lock|power ...\n", argv[0]);
@@ -393,6 +481,9 @@ int main(int argc, char **argv) {
 
     if (!strcmp(mode, "workspaces")) {
         return run_workspaces(argc > 2 ? argv[2] : "0");
+    }
+    if (!strcmp(mode, "presentation")) {
+        return run_presentation();
     }
     if (!strcmp(mode, "power")) {
         int on = argc > 2 && !strcmp(argv[2], "on");

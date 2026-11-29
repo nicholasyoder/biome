@@ -239,6 +239,8 @@ int main(int argc, char *argv[]) {
     // Hint-only globals; wlr_scene applies alpha-modifier per surface itself.
     wlr_content_type_manager_v1_create(server.display, 1);
     wlr_alpha_modifier_v1_create(server.display);
+    // wlr_scene emits output_sample per surface, driving presentation feedback automatically.
+    wlr_presentation_create(server.display, server.backend, 2);
     server.output_events.tearing = wlr_tearing_control_manager_v1_create(server.display, 1);
 
     // Order: output_manager_init creates the scene and layers everyone uses;
