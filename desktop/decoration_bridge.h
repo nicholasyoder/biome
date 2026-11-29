@@ -9,6 +9,7 @@
 #include "decoration/layout.h" // biome_decoration::Region
 #include "desktop/toplevel.h"
 
+#include <QColor>
 #include <QString>
 
 // Edge sizes from the theme (0 if undecorated). maximized: which
@@ -31,7 +32,8 @@ void render_toplevel_decoration(BiomeToplevel *toplevel);
 // Applies theme `name` from `dir` (empty = built-in) to the running compositor:
 // restyles, then re-lays-out and re-renders every toplevel's frame, keeping
 // each window's content in place and re-fitting maximized/fullscreen ones.
-void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name);
+void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name,
+                             const QColor &accent = {});
 
 // For a node from scene_node_at (desktop/toplevel.h).
 BiomeToplevel *decoration_toplevel_at_node(

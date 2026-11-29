@@ -13,6 +13,7 @@
 #include "ipc/path_watcher.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QEvent>
 #include <QFont>
 #include <QIcon>
@@ -47,6 +48,7 @@ struct BiomeThemeWatcher {
     BiomeServer *server = nullptr;
     QString dir;
     QString name;
+    QColor accent;
     QString icon_theme;
     QFont font;
     std::unique_ptr<PathWatcher> biome_conf_watcher;
@@ -63,13 +65,16 @@ struct BiomeThemeWatcher {
         const BiomeConfig fresh = load_biome_config();
         const QString new_dir = fresh.value(QStringLiteral("Theme/dir")).toString();
         const QString new_name = fresh.value(QStringLiteral("Theme/name")).toString();
-        if (new_dir == dir && new_name == name) {
+        const QColor new_accent(fresh.value(QStringLiteral("Theme/accent")).toString());
+        if (new_dir == dir && new_name == name && new_accent == accent) {
             return;
         }
         dir = new_dir;
         name = new_name;
-        wlr_log(WLR_DEBUG, "theme-watcher: decoration theme -> '%s'", qPrintable(name));
-        reload_decoration_theme(server, dir, name);
+        accent = new_accent;
+        wlr_log(WLR_DEBUG, "theme-watcher: decoration theme -> '%s' (accent=%s)",
+                qPrintable(name), accent.isValid() ? qPrintable(accent.name()) : "default");
+        reload_decoration_theme(server, dir, name, accent);
     }
 
     void on_platform_theme_change() {
@@ -83,7 +88,7 @@ struct BiomeThemeWatcher {
         if (new_font != font) {
             font = new_font;
             wlr_log(WLR_DEBUG, "theme-watcher: platform font -> '%s'", qPrintable(font.toString()));
-            reload_decoration_theme(server, dir, name);
+            reload_decoration_theme(server, dir, name, accent);
         }
     }
 
@@ -101,7 +106,8 @@ void theme_watcher_init(BiomeServer *server) {
     w->server = server;
     w->dir = biome_config().value(QStringLiteral("Theme/dir")).toString();
     w->name = biome_config().value(QStringLiteral("Theme/name")).toString();
-    biome_decoration::load_decoration_theme(w->dir, w->name);
+    w->accent = QColor(biome_config().value(QStringLiteral("Theme/accent")).toString());
+    biome_decoration::load_decoration_theme(w->dir, w->name, w->accent);
 
     const bool platform_owns_icons = init_icon_theme();
     w->icon_theme = QIcon::themeName();
