@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.3.1
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -18,7 +18,7 @@ BuildRequires:  pkgconfig(pixman-1)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(xcb-ewmh)
 BuildRequires:  cmake(Qt6Widgets)
-BuildRequires:  cmake(ForestTheme) >= 0.11
+BuildRequires:  cmake(ForestTheme) >= 0.12.0
 
 Requires:       xorg-x11-server-Xwayland
 Recommends:     xdg-desktop-portal
@@ -52,6 +52,44 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Sun Nov 29 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.4.0-1
+- Add presentation-time (`wp_presentation` v2) for vsync-aware frame-timing
+  feedback in video players, games, and toolkits
+- Fall back to the built-in theme when an external theme has no `biome.css`
+  layer (even if it has `shared.css`), refresh the built-in theme to match
+  Forest's consolidated Round-Dark palette and menu styles, and require
+  `ForestTheme >= 0.12.0` at build time
+- Honour `[Theme] accent` in `Biome.conf` (reloaded live) so the Alt-Tab and
+  window-snap highlights follow a custom accent colour
+- Fix window icon lookup picking a `NoDisplay=true` desktop entry over a
+  visible app matching by `StartupWMClass`
+- Window icons and cursors now reload live: switching the icon theme (via the
+  active Qt platform theme or GTK3 fallback) updates open title bars and
+  Alt-Tab without restarting, windows that set their app ID/class or X11 icon
+  late pick it up live, and cursor theme/size changes prefer
+  `~/.icons/default/index.theme` and also refresh the Xwayland cursor
+- Add tearing-control-v1: fullscreen games and video players that ask for it
+  get immediate (tearing) presentation for lower latency
+- Touchscreen support: apps that handle touch get it natively (multi-touch,
+  drag-and-drop, dragging a client-drawn title bar), and taps elsewhere act as
+  left clicks, so title bars, window buttons and the window menu work by touch.
+  Each touchscreen is matched to its monitor automatically, rotation included;
+  when that's unclear, Biome asks you to tap a target on the touchscreen once
+  and remembers the answer
+- Window frames render as four edge strips instead of one window-sized buffer:
+  a button hover or title change redraws only the title bar, and a maximized 4K
+  window's frame no longer re-renders and uploads ~33 MB per change. Frame
+  pixels go to the renderer without a copy, and the Alt-Tab/snap highlight is
+  reused while its size is unchanged
+- ext-workspace-v1 now uses wlroots' implementation and sends each workspace's
+  `id` (its `org.biome.Workspaces` number) and coordinates; outputs join the
+  workspace group
+- Internal: compositor state split into per-subsystem structs, each removing
+  its own listeners at shutdown; headless integration tests (`ctest`) cover
+  exit and SIGTERM teardown, window remap, locking with outputs off, lock focus
+  across a monitor unplug, and ext-workspace; decoration sizes are cached per
+  theme instead of restyling the frame on every read
+
 * Tue Nov 17 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.3.1-1
 - Handle SIGTERM/SIGINT with a clean shutdown (logout now runs the normal
   teardown and stops the `-s` command), and fix the Qt/GLib bridge losing an
