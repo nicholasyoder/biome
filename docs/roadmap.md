@@ -43,13 +43,6 @@ session logs or design discussion.
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
 
-## 0.4.0 — server structure & touch input (Phase 7)
-
-Pairs with Forest 0.12.0.
-
-- **`wp_presentation`** (presentation-time) — frame-timing feedback for
-  vsync-aware scheduling in video players/games/toolkits.
-
 ## 0.5.0 — screen sharing & virtual input (Phase 7)
 
 Pairs with Forest 0.13.0.

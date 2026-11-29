@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Add presentation-time (`wp_presentation` v2) for vsync-aware frame-timing feedback in video players, games, and toolkits
   - Fall back to the built-in theme when an external theme has no `biome.css` layer (even if it has `shared.css`), refresh the built-in theme to match Forest's consolidated Round-Dark palette and menu styles, and require `ForestTheme >= 0.11` at build time
   - Honour `[Theme] accent` in `Biome.conf` (reloaded live) so the Alt-Tab and window-snap highlights follow a custom accent colour
   - Fix window icon lookup picking a `NoDisplay=true` desktop entry over a visible app matching by `StartupWMClass`
