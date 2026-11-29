@@ -60,13 +60,14 @@ QString external_stylesheet(const QString &dir, const QString &name, const QColo
         return {};
     }
     const QStringList layers = foresttheme::chain(dir, name);
-    // shared.css is shared with Forest's own menus (fstyleloader).
-    const QString sheet = foresttheme::stylesheet(dir, layers, {"biome", "shared"});
-    if (sheet.trimmed().isEmpty()) {
-        qWarning("biome: theme '%s' has no biome.css/shared.css layers", qPrintable(name));
+    const QString biome_sheet = foresttheme::stylesheet(dir, layers, {"biome"});
+    if (biome_sheet.trimmed().isEmpty()) {
+        qWarning("biome: theme '%s' has no biome.css layers", qPrintable(name));
         return {};
     }
-    return apply_palette(dir, layers, accent) + sheet;
+    // shared.css is shared with Forest's own menus (fstyleloader).
+    const QString shared_sheet = foresttheme::stylesheet(dir, layers, {"shared"});
+    return apply_palette(dir, layers, accent) + biome_sheet + shared_sheet;
 }
 
 } // namespace

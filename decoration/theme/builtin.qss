@@ -1,73 +1,70 @@
-/* Main frame widget - transparent for rounded corner transparency */
+/* Built-in fallback theme: Forest's base + base-rounded + base-dark (biome.css and
+   QMenu rules from shared.css) with base-dark's [Palette] literals and qrc icons. */
+
 biome_decoration--DecorationFrame#biomeFrame {
     background: transparent;
 }
 
-/* Titlebar */
-biome_decoration--DecorationFrame#biomeFrame QWidget#biomeTitlebar {
-    background: rgb(30, 30, 30);
-    border-top-left-radius: 3px;
-    border-top-right-radius: 3px;
-    border-left: 1px solid rgb(10,10,10);
-    border-right: 1px solid rgb(10,10,10);
-    border-top: 1px solid rgb(10,10,10);
+QWidget#biomeTitlebar,
+biome_decoration--DecorationBorder {
+    background: #1e1e1e;
 }
 
-/* Title QLabel */
-biome_decoration--DecorationFrame#biomeFrame QLabel#biomeTitle {
+QWidget#biomeTitlebar {
+    border-style: solid;
+    border-width: 1px 1px 0px 1px;
+    border-color: #0f0f0f;
+    border-top-left-radius: 3px;
+    border-top-right-radius: 3px;
+}
+
+QLabel#biomeTitle {
     background: transparent;
-    color: rgb(235, 235, 235);
+    color: #e6e6e6;
     font-size: 10pt;
     padding: 0px 6px;
 }
+
 biome_decoration--DecorationFrame#biomeFrame[focused="false"] QLabel#biomeTitle {
-    color: rgb(150, 150, 150);
+    color: #787878;
 }
 
-biome_decoration--DecorationBorder {
-    background: rgb(30, 30, 30);
+biome_decoration--DecorationFrame#biomeFrame[urgent="true"] QLabel#biomeTitle {
+    color: #e6e6e6;
 }
 
-/* Urgent (demands attention): amber-tinted titlebar and borders. */
+/* Urgent: amber-tinted titlebar and borders. */
 biome_decoration--DecorationFrame#biomeFrame[urgent="true"] QWidget#biomeTitlebar,
 biome_decoration--DecorationFrame#biomeFrame[urgent="true"] biome_decoration--DecorationBorder {
     background: rgb(92, 64, 22);
 }
-biome_decoration--DecorationFrame#biomeFrame[urgent="true"] QLabel#biomeTitle {
-    color: rgb(235, 235, 235);
-}
 
-QWidget#biomeBorderLeft {
-    min-width: 3px;
-    border-left: 1px solid rgb(10,10,10);
+QWidget#biomeBorderLeft,
+QWidget#biomeBorderRight,
+QWidget#biomeBorderBottom {
+    border-style: solid;
+    border-color: #0f0f0f;
 }
-
-QWidget#biomeBorderRight {
-    min-width: 3px;
-    border-right: 1px solid rgb(10,10,10);
-}
-
+QWidget#biomeBorderLeft   { min-width: 3px; border-width: 0px 0px 0px 1px; }
+QWidget#biomeBorderRight  { min-width: 3px; border-width: 0px 1px 0px 0px; }
 QWidget#biomeBorderBottom {
     min-height: 3px;
+    border-width: 0px 1px 1px 1px;
     border-bottom-left-radius: 3px;
     border-bottom-right-radius: 3px;
-    border-left: 1px solid rgb(10,10,10);
-    border-right: 1px solid rgb(10,10,10);
-    border-bottom: 1px solid rgb(10,10,10);
 }
 
+/* Maximized: no border, no rounding. */
 biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"] QWidget#biomeTitlebar {
     border: none;
     border-top-left-radius: 0px;
     border-top-right-radius: 0px;
 }
-
 biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"] QWidget#biomeBorderLeft,
 biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"] QWidget#biomeBorderRight {
     min-width: 0px;
     border: none;
 }
-
 biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"] QWidget#biomeBorderBottom {
     min-height: 0px;
     border: none;
@@ -75,10 +72,6 @@ biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"] QWidget#biom
     border-bottom-right-radius: 0px;
 }
 
-/* Titlebar window icon - a QToolButton (not a themed DecorationButton) so
-   qproperty-iconSize controls its rendered size the same way it does for
-   the min/max/close glyphs below, even though its actual icon comes from
-   the window at runtime rather than a bundled theme asset. */
 QToolButton#biomeTitleIcon {
     background: transparent;
     border: none;
@@ -94,11 +87,10 @@ biome_decoration--DecorationButton {
     padding: 4px 8px;
     margin-top: 2px;
     margin-bottom: 2px;
-    /* The icons are SVGs (scale-independent, no native pixel size to
-       inherit), so this is a real design decision, not a value read back
-       from the icon - see DecorationButton::sizeHint() being driven by
-       this via padding/border above it. */
     qproperty-iconSize: 8px 8px;
+}
+biome_decoration--DecorationButton#biomeButtonClose {
+    margin-right: 2px;
 }
 
 biome_decoration--DecorationButton#biomeButtonMinimize {
@@ -109,9 +101,7 @@ biome_decoration--DecorationButton#biomeButtonMaximize {
 }
 biome_decoration--DecorationButton#biomeButtonClose {
     qproperty-icon: url(:/biome/decoration/icons/close-normal.svg);
-    margin-right: 2px;
 }
-
 biome_decoration--DecorationFrame#biomeFrame[focused="false"] biome_decoration--DecorationButton#biomeButtonMinimize {
     qproperty-icon: url(:/biome/decoration/icons/minimize-dim.svg);
 }
@@ -130,31 +120,29 @@ biome_decoration--DecorationFrame#biomeFrame[biomeMaximized="true"][focused="fal
 
 biome_decoration--DecorationButton:hover {
     background: rgba(60, 60, 60, 70%);
-    border: 1px solid rgba(70, 70, 70, 70%);
+    border-color: rgba(70, 70, 70, 70%);
 }
-
 biome_decoration--DecorationButton:pressed {
     background: rgba(45, 45, 45, 70%);
-    border: 1px solid rgba(55, 55, 55, 70%);
+    border-color: rgba(55, 55, 55, 70%);
 }
-
 biome_decoration--DecorationButton#biomeButtonClose:hover {
     background: rgba(200, 0, 0, 70%);
-    border: 1px solid rgba(230, 0, 0, 70%);
+    border-color: rgba(230, 0, 0, 70%);
 }
-
 biome_decoration--DecorationButton#biomeButtonClose:pressed {
     background: rgba(170, 0, 0, 70%);
-    border: 1px solid rgba(180, 0, 0, 70%);
+    border-color: rgba(180, 0, 0, 70%);
 }
 
-QWidget#biomeSwitcherRoot {
+QWidget#biomeSwitcherRoot,
+QWidget#biomeSwitcherHighlightRoot {
     background: transparent;
 }
 
 QFrame#biomeSwitcherPanel {
-    background: rgb(30, 30, 30);
-    border: 1px solid rgba(100, 100, 100, 40%);
+    background: #1e1e1e;
+    border: 1px solid #282828;
     border-radius: 6px;
     padding: 16px;
 }
@@ -167,61 +155,77 @@ QToolButton#biomeSwitcherIcon {
     qproperty-iconSize: 48px 48px;
 }
 
-QToolButton#biomeSwitcherIcon[selected="true"] {
-    background: rgb(60, 60, 60);
-    border: 1px solid rgb(90, 90, 90);
+QToolButton#biomeSwitcherIcon[urgent="true"] {
+    border-color: rgb(200, 140, 40);
 }
 
-QToolButton#biomeSwitcherIcon[urgent="true"] {
-    border: 1px solid rgb(200, 140, 40);
+QToolButton#biomeSwitcherIcon[selected="true"] {
+    background: rgb(60, 60, 60);
+    border-color: rgb(90, 90, 90);
 }
 
 QLabel#biomeSwitcherTitleLabel {
     background: transparent;
-    color: white;
+    color: #e6e6e6;
     font-size: 10pt;
     padding-top: 10px;
     qproperty-alignment: AlignHCenter;
 }
 
-QWidget#biomeSwitcherHighlightRoot {
-    background: transparent;
-}
-
 QFrame#biomeSwitcherHighlight {
-    background: rgba(120, 200, 120, 15%);
-    border: 2px solid rgb(120, 200, 120);
+    background: rgba(100, 170, 100, 15%);
+    border: 2px solid #64aa64;
     border-radius: 4px;
 }
 
-/* Window menu: mirrors Forest's base + base-dark + base-rounded shared.css. */
+/* Window menu (QMenu rules from base + base-rounded + base-dark shared.css). */
 QMenu {
-    background: rgb(30, 30, 30);
-    border: 1px solid rgba(0, 0, 0, 40%);
+    background: #1e1e1e;
+    border: 1px solid #282828;
     border-radius: 5px;
     margin: 5px;
     padding: 7px;
-    color: white;
+    color: #e6e6e6;
     icon-size: 22px;
     font-size: 10pt;
 }
+
 QMenu::item {
     min-height: 22px;
     max-height: 22px;
     padding: 4px 12px;
-    color: white;
     border: 1px solid transparent;
     border-radius: 3px;
+    color: #e6e6e6;
 }
+
 QMenu::item:selected {
+    border-top: 1px solid rgba(60, 60, 60, 60%);
+    border-right: 1px solid rgba(60, 60, 60, 60%);
+    border-bottom: 1px solid rgba(55, 55, 55, 60%);
+    border-left: 1px solid rgba(55, 55, 55, 60%);
     background: rgba(50, 50, 50, 70%);
-    border: 1px solid rgba(60, 60, 60, 60%);
 }
-QMenu::item:disabled { color: rgb(120, 120, 120); }
-QMenu::icon, QMenu::indicator { left: 8px; }
+
+QMenu::item:selected:pressed {
+    background: rgba(40, 40, 40, 70%);
+}
+
+QMenu::item:disabled {
+    color: #787878;
+}
+
+QMenu::icon, QMenu::indicator {
+    left: 8px;
+}
+
 QMenu::separator {
-    background: rgba(200, 200, 200, 80%);
+    background: rgba(150, 150, 150, 50%);
     height: 1px;
     margin: 4px 2px;
 }
-QMenu::right-arrow { width: 15px; height: 10px; }
+
+QMenu::right-arrow {
+    width: 15px;
+    height: 10px;
+}
