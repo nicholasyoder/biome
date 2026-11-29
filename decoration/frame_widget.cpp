@@ -64,13 +64,12 @@ void flush_layouts() {
     QCoreApplication::instance()->removeEventFilter(&counter);
 }
 
-QIcon icon_from_image(const IconImage &image) {
-    if (image.size <= 0 || image.pixels.empty()) {
-        static const QIcon fallback = QIcon::fromTheme("application-x-executable");
-        return fallback;
+QIcon icon_from_image(const IconImage *image) {
+    if (image == nullptr || image->size <= 0 || image->pixels.empty()) {
+        return QIcon::fromTheme("application-x-executable");
     }
-    // Wraps image.pixels without a copy; QPixmap::fromImage copies before return.
-    QImage wrapped(image.pixels.data(), image.size, image.size, QImage::Format_ARGB32_Premultiplied);
+    // Wraps image->pixels without a copy; QPixmap::fromImage copies before return.
+    QImage wrapped(image->pixels.data(), image->size, image->size, QImage::Format_ARGB32_Premultiplied);
     return QIcon(QPixmap::fromImage(wrapped));
 }
 
@@ -344,7 +343,7 @@ void DecorationFrame::setTitle(const QString &title) {
     title_label_->setText(title.simplified());
 }
 
-void DecorationFrame::setIcon(const IconImage &icon) {
+void DecorationFrame::setIcon(const IconImage *icon) {
     icon_button_->setIcon(icon_from_image(icon));
     if (icon_button_->isHidden()) {
         icon_button_->setVisible(true); // only on the first call; never hidden again

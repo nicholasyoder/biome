@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Reloads the compositor cursor when ~/.icons/default/index.theme (the
-// freedesktop default cursor theme; Inherits= and Size=) changes. Only
-// compositor-drawn and cursor-shape-v1 cursors update live.
+// Loads and watches the cursor theme/size from ~/.icons/default/index.theme
+// (Inherits= and Size=, falling back to XCURSOR_THEME/XCURSOR_SIZE).
 
 #pragma once
 
 struct BiomeServer;
 
-// Call after cursor_init() (core/cursor.h).
+// Call after cursor_init() and xwayland_init(). Performs the initial cursor load.
 void cursor_theme_watcher_init(BiomeServer *server);
+void cursor_theme_watcher_finish(BiomeServer *server);

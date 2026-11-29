@@ -93,6 +93,23 @@ static void xwayland_toplevel_set_title(wl_listener *listener, void *data) {
     foreign_toplevel_update_title_app_id(toplevel);
 }
 
+static void xwayland_toplevel_set_class(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeToplevel *toplevel = wl_container_of(listener, toplevel, set_class);
+    foreign_toplevel_update_title_app_id(toplevel);
+    if (toplevel->icon_resolved) {
+        toplevel_update_icon(toplevel);
+    }
+}
+
+static void xwayland_toplevel_set_icon(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeToplevel *toplevel = wl_container_of(listener, toplevel, set_icon);
+    if (toplevel->icon_resolved) {
+        toplevel_update_icon(toplevel);
+    }
+}
+
 static void xwayland_toplevel_set_parent(wl_listener *listener, void *data) {
     (void)data;
     BiomeToplevel *toplevel = wl_container_of(listener, toplevel, set_parent);
@@ -115,6 +132,8 @@ static void destroy_xwayland_toplevel(BiomeToplevel *toplevel) {
     wl_list_remove(&toplevel->set_override_redirect.link);
     wl_list_remove(&toplevel->request_activate.link);
     wl_list_remove(&toplevel->set_hints.link);
+    wl_list_remove(&toplevel->set_class.link);
+    wl_list_remove(&toplevel->set_icon.link);
 
     toplevel_destroy_common(toplevel);
 }
@@ -430,6 +449,10 @@ static BiomeToplevel *create_xwayland_toplevel(BiomeServer *server, wlr_xwayland
     wl_signal_add(&xsurface->events.request_activate, &toplevel->request_activate);
     toplevel->set_hints.notify = xwayland_toplevel_set_hints;
     wl_signal_add(&xsurface->events.set_hints, &toplevel->set_hints);
+    toplevel->set_class.notify = xwayland_toplevel_set_class;
+    wl_signal_add(&xsurface->events.set_class, &toplevel->set_class);
+    toplevel->set_icon.notify = xwayland_toplevel_set_icon;
+    wl_signal_add(&xsurface->events.set_icon, &toplevel->set_icon);
     return toplevel;
 }
 
@@ -443,20 +466,28 @@ static void server_new_xwayland_surface(wl_listener *listener, void *data) {
     }
 }
 
+void xwayland_set_cursor(BiomeServer *server) {
+    if (server->xwayland.wlr == nullptr || server->cursor_mgr == nullptr) {
+        return;
+    }
+    wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->cursor_mgr, "default", 1.0f);
+    if (xcursor == nullptr || xcursor->image_count == 0) {
+        return;
+    }
+    wlr_xcursor_image *image = xcursor->images[0];
+    wlr_buffer *cursor_buffer = wlr_xcursor_image_get_buffer(image);
+    if (cursor_buffer != nullptr) {
+        wlr_xwayland_set_cursor(server->xwayland.wlr, cursor_buffer,
+            static_cast<int32_t>(image->hotspot_x), static_cast<int32_t>(image->hotspot_y));
+    }
+}
+
 // Give Xwayland a cursor image as soon as it's up - without this, X11
 // clients show no cursor at all until they set their own.
 static void server_xwayland_ready(wl_listener *listener, void *data) {
     (void)data;
     BiomeServer *server = biome_server_from(listener, BiomeXwayland, ready);
-    wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->cursor_mgr, "default", 1.0f);
-    if (xcursor != nullptr && xcursor->image_count > 0) {
-        wlr_xcursor_image *image = xcursor->images[0];
-        wlr_buffer *cursor_buffer = wlr_xcursor_image_get_buffer(image);
-        if (cursor_buffer != nullptr) {
-            wlr_xwayland_set_cursor(server->xwayland.wlr, cursor_buffer,
-                static_cast<int32_t>(image->hotspot_x), static_cast<int32_t>(image->hotspot_y));
-        }
-    }
+    xwayland_set_cursor(server);
 
     // Atom-initialize the EWMH connection used for _NET_WM_ICON lookup
     // (desktop/app_icon.h) - the underlying xcb connection is only valid

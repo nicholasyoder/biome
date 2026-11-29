@@ -32,6 +32,22 @@ add_executable(touch_map_test
 target_include_directories(touch_map_test PRIVATE ${CMAKE_SOURCE_DIR})
 add_test(NAME touch_map COMMAND touch_map_test)
 
+add_executable(cursor_config_test
+    cursor_config_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/cursor_config.cpp
+)
+target_include_directories(cursor_config_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(cursor_config_test PRIVATE Qt6::Core)
+add_test(NAME cursor_config COMMAND cursor_config_test)
+
+add_executable(path_watcher_test
+    path_watcher_test.cpp
+    ${CMAKE_SOURCE_DIR}/ipc/path_watcher.cpp
+)
+target_include_directories(path_watcher_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(path_watcher_test PRIVATE Qt6::Core)
+add_test(NAME path_watcher COMMAND path_watcher_test)
+
 # Headless integration scenarios (tests/integration/run.sh).
 find_program(DBUS_RUN_SESSION dbus-run-session)
 option(BIOME_INTEGRATION_TESTS "Headless biome integration tests (needs dbus-run-session)" ON)

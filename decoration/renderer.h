@@ -44,10 +44,10 @@ constexpr int kStripCount = 4;
 // Applies a window's state to its own DecorationFrame
 // (create_decoration_frame(), decoration/theme.h) and lays it out for a client
 // of content_width x content_height. hovered/pressed_region select which
-// button (if any) gets a live :hover/:pressed state. An empty icon shows a
-// generic one. False if the content size is non-positive.
+// button (if any) gets a live :hover/:pressed state. A null or empty icon
+// shows a generic one. False if the content size is non-positive.
 bool update_decoration(DecorationFrame *widget, int content_width, int content_height,
-    bool focused, bool urgent, bool maximized, const char *title, const IconImage &icon,
+    bool focused, bool urgent, bool maximized, const char *title, const IconImage *icon,
     Region hovered_region, Region pressed_region);
 
 // Renders one strip of the frame as last laid out by update_decoration(); its

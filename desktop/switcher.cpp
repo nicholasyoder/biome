@@ -25,7 +25,7 @@ biome_decoration::SwitcherEntry switcher_entry_for(BiomeToplevel *pos) {
     } else {
         label = "(untitled)";
     }
-    return {label, pos->icon, pos->urgent};
+    return {label, pos->icon.get(), pos->urgent};
 }
 
 void hide_overlay(BiomeServer *server) {
@@ -162,4 +162,10 @@ void switcher_remove_toplevel(BiomeServer *server, BiomeToplevel *toplevel) {
     int count = static_cast<int>(switcher.order.size());
     switcher.index = ((switcher.index % count) + count) % count;
     update_overlay(server);
+}
+
+void switcher_refresh(BiomeServer *server) {
+    if (server->switcher.active) {
+        update_overlay(server);
+    }
 }

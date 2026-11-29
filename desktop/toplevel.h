@@ -11,6 +11,8 @@
 #include "decoration/layout.h" // biome_decoration::Region
 #include "decoration/renderer.h" // biome_decoration::IconImage
 
+#include <memory>
+
 namespace biome_decoration {
 class DecorationFrame;
 }
@@ -92,8 +94,8 @@ struct BiomeToplevel {
     biome_decoration::Region hovered_region = biome_decoration::Region::None;
     biome_decoration::Region pressed_region = biome_decoration::Region::None;
 
-    // Resolved once at map (desktop/app_icon.h); size 0 = none found.
-    biome_decoration::IconImage icon;
+    // Cache-owned icon raster (desktop/app_icon.h); null = generic fallback.
+    std::shared_ptr<const biome_decoration::IconImage> icon;
     bool icon_resolved = false;
 
     // Last rendered decoration state, to skip unchanged re-renders. Title/icon
@@ -129,6 +131,7 @@ struct BiomeToplevel {
     wl_listener commit = {}; // xdg only
     // Both backends: a title change after map.
     wl_listener set_title = {};
+    wl_listener set_app_id = {}; // xdg only
     wl_listener set_parent = {};
     wl_listener destroy = {};
     wl_listener request_move = {};
@@ -163,6 +166,8 @@ struct BiomeToplevel {
     wl_listener set_override_redirect = {};
     wl_listener request_activate = {}; // _NET_ACTIVE_WINDOW
     wl_listener set_hints = {};
+    wl_listener set_class = {};
+    wl_listener set_icon = {};
 };
 
 // An override-redirect Xwayland surface (menus, tooltips, dnd icons, ...).
@@ -320,6 +325,11 @@ void set_toplevel_minimized(BiomeToplevel *toplevel, bool minimized);
 // Listeners both backends wire up directly.
 void toplevel_map(wl_listener *listener, void *data);
 void toplevel_unmap(wl_listener *listener, void *data);
+
+// Re-resolves toplevel's icon and redraws its titlebar (and open switcher).
+void toplevel_update_icon(BiomeToplevel *toplevel);
+// Clears icon caches and re-resolves every mapped toplevel's icon.
+void toplevels_reload_icons(BiomeServer *server);
 
 // Shared create/destroy pair. toplevel_create allocates with new (IconImage needs its ctor);
 // the caller then builds scene_tree/decoration and listeners. toplevel_destroy_common runs

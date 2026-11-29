@@ -3,83 +3,44 @@
 #include "ipc/cursor_theme_watcher.h"
 
 #include "core/cursor.h"
+#include "core/cursor_config.h"
+#include "core/server.h"
+#include "ipc/path_watcher.h"
 
-#include <QDir>
-#include <QFileInfo>
-#include <QFileSystemWatcher>
-#include <QSettings>
-#include <QTimer>
+#include <memory>
 
-#include <cstdlib>
-
-namespace {
-
-constexpr uint32_t kDefaultCursorSize = 24;
-
-struct CursorThemeWatcher {
+struct BiomeCursorWatcher {
     BiomeServer *server = nullptr;
-    QString index_path;
-    QFileSystemWatcher watcher;
-    QTimer debounce;
-    QString theme;
-    uint32_t size = kDefaultCursorSize;
+    CursorThemeConfig config;
+    std::unique_ptr<PathWatcher> watcher;
 
-    // A missing file or directory can't be watched, and atomic replaces drop
-    // the file watch, so re-arm on every event: the file plus its nearest
-    // existing ancestor directory.
-    void rearm() {
-        if (!watcher.files().isEmpty())
-            watcher.removePaths(watcher.files());
-        if (!watcher.directories().isEmpty())
-            watcher.removePaths(watcher.directories());
-
-        if (QFileInfo::exists(index_path))
-            watcher.addPath(index_path);
-        QString dir = QFileInfo(index_path).path();
-        while (!QFileInfo::exists(dir) && dir != QFileInfo(dir).path())
-            dir = QFileInfo(dir).path();
-        watcher.addPath(dir);
+    void apply() {
+        const QByteArray theme_utf8 = config.theme.toUtf8();
+        wlr_log(WLR_DEBUG, "cursor-theme: applying '%s' size %u",
+            config.theme.isEmpty() ? "(default)" : theme_utf8.constData(), config.size);
+        cursor_reload_theme(server, config.theme.isEmpty() ? nullptr : theme_utf8.constData(), config.size);
     }
 
     void reload() {
-        rearm();
-        if (!QFileInfo::exists(index_path))
+        const CursorThemeConfig fresh = load_cursor_theme_config();
+        if (fresh == config) {
             return;
-
-        QSettings index(index_path, QSettings::IniFormat);
-        index.beginGroup(QStringLiteral("Icon Theme"));
-        const QString new_theme = index.value(QStringLiteral("Inherits")).toStringList().value(0).trimmed();
-        const int parsed_size = index.value(QStringLiteral("Size")).toInt();
-        const uint32_t new_size = parsed_size > 0 ? static_cast<uint32_t>(parsed_size) : kDefaultCursorSize;
-        if (new_theme == theme && new_size == size)
-            return;
-
-        theme = new_theme;
-        size = new_size;
-        const QByteArray theme_utf8 = theme.toUtf8();
-        cursor_reload_theme(server, theme.isEmpty() ? nullptr : theme_utf8.constData(), size);
+        }
+        config = fresh;
+        apply();
     }
 };
 
-} // namespace
-
 void cursor_theme_watcher_init(BiomeServer *server) {
-    static CursorThemeWatcher *w = new CursorThemeWatcher;
+    auto *w = new BiomeCursorWatcher;
     w->server = server;
-    w->index_path = QDir::homePath() + QStringLiteral("/.icons/default/index.theme");
+    w->config = load_cursor_theme_config();
+    w->apply();
+    w->watcher = watch_path(default_cursor_index_path(), [w] { w->reload(); });
+    server->cursor_watcher = w;
+}
 
-    // Match what cursor_init() loaded so startup doesn't trigger a reload.
-    w->theme = QString::fromLocal8Bit(getenv("XCURSOR_THEME"));
-    const char *size_env = getenv("XCURSOR_SIZE");
-    const int parsed_size = size_env ? atoi(size_env) : 0;
-    w->size = parsed_size > 0 ? static_cast<uint32_t>(parsed_size) : kDefaultCursorSize;
-
-    // Settings UIs rewrite the file on every keystroke/click.
-    w->debounce.setSingleShot(true);
-    w->debounce.setInterval(150);
-    QObject::connect(&w->debounce, &QTimer::timeout, [] { w->reload(); });
-    QObject::connect(&w->watcher, &QFileSystemWatcher::fileChanged, [] { w->debounce.start(); });
-    QObject::connect(&w->watcher, &QFileSystemWatcher::directoryChanged, [] { w->debounce.start(); });
-
-    w->rearm();
+void cursor_theme_watcher_finish(BiomeServer *server) {
+    delete server->cursor_watcher;
+    server->cursor_watcher = nullptr;
 }

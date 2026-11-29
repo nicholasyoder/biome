@@ -25,3 +25,6 @@ void switcher_cancel(BiomeServer *server);
 // Drops toplevel from an open switcher, closing it if nothing is left. Must
 // run before a toplevel is freed.
 void switcher_remove_toplevel(BiomeServer *server, BiomeToplevel *toplevel);
+
+// Re-renders the switcher if currently open (e.g. after an icon reload).
+void switcher_refresh(BiomeServer *server);

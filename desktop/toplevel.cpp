@@ -1162,6 +1162,31 @@ void set_toplevel_minimized(BiomeToplevel *toplevel, bool minimized) {
     }
 }
 
+void toplevel_update_icon(BiomeToplevel *toplevel) {
+    if (toplevel->type == BiomeToplevelType::Xdg) {
+        const char *app_id = toplevel->xdg_toplevel->app_id;
+        toplevel->icon = resolve_app_id_icon(app_id != nullptr ? app_id : "");
+    } else {
+        const char *wm_class = toplevel->xwayland_surface->class_;
+        xcb_ewmh_connection_t *ewmh =
+            toplevel->server->xwayland.ewmh_ready ? &toplevel->server->xwayland.ewmh : nullptr;
+        toplevel->icon = resolve_xwayland_icon(
+            ewmh, toplevel->xwayland_surface->window_id, wm_class != nullptr ? wm_class : "");
+    }
+    toplevel->icon_resolved = true;
+    toplevel->icon_serial++;
+    render_toplevel_decoration(toplevel);
+    switcher_refresh(toplevel->server);
+}
+
+void toplevels_reload_icons(BiomeServer *server) {
+    clear_app_icon_cache();
+    BiomeToplevel *toplevel;
+    wl_list_for_each(toplevel, &server->toplevels, link) {
+        toplevel_update_icon(toplevel);
+    }
+}
+
 // Shared between xdg-shell and Xwayland: called once the underlying
 // wlr_surface is ready to be shown on screen.
 void toplevel_map(wl_listener *listener, void *data) {
@@ -1169,19 +1194,7 @@ void toplevel_map(wl_listener *listener, void *data) {
     BiomeToplevel *toplevel = wl_container_of(listener, toplevel, map);
 
     if (!toplevel->icon_resolved) {
-        // A well-behaved client sets app_id/WM_CLASS before its first map.
-        if (toplevel->type == BiomeToplevelType::Xdg) {
-            const char *app_id = toplevel->xdg_toplevel->app_id;
-            toplevel->icon = resolve_app_id_icon(app_id != nullptr ? app_id : "");
-        } else {
-            const char *wm_class = toplevel->xwayland_surface->class_;
-            xcb_ewmh_connection_t *ewmh =
-                toplevel->server->xwayland.ewmh_ready ? &toplevel->server->xwayland.ewmh : nullptr;
-            toplevel->icon = resolve_xwayland_icon(
-                ewmh, toplevel->xwayland_surface->window_id, wm_class != nullptr ? wm_class : "");
-        }
-        toplevel->icon_resolved = true;
-        toplevel->icon_serial++;
+        toplevel_update_icon(toplevel);
     }
 
     place_new_toplevel(toplevel);
@@ -1236,6 +1249,8 @@ void toplevel_unmap(wl_listener *listener, void *data) {
     // send no configures.
     toplevel->placed = false;
     toplevel->decoration_rendered_once = false;
+    toplevel->icon.reset();
+    toplevel->icon_resolved = false;
     wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
     foreign_toplevel_destroy(toplevel);
     // A remap is a fresh window.
