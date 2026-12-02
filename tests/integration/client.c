@@ -10,7 +10,11 @@
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
 //   vptr [output] [hold]  send pointer events via wlr-virtual-pointer-unstable-v1
+//   dc-watch              watch clipboard & primary via ext-data-control-v1
+//   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
 #define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +24,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "ext-data-control-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
@@ -45,6 +50,9 @@ static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct wp_presentation *presentation;
 static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
+static struct ext_data_control_manager_v1 *ext_dc_manager;
+static uint32_t ext_dc_version;
+static uint32_t wlr_dc_version;
 static struct zwlr_virtual_pointer_v1 *active_vptr;
 static char active_vptr_output[32];
 static uint32_t presentation_version;
@@ -347,6 +355,11 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         vk_manager = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
     } else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
         vp_manager = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, v < 2 ? v : 2);
+    } else if (!strcmp(iface, ext_data_control_manager_v1_interface.name)) {
+        ext_dc_version = v;
+        ext_dc_manager = wl_registry_bind(r, name, &ext_data_control_manager_v1_interface, 1);
+    } else if (!strcmp(iface, "zwlr_data_control_manager_v1")) {
+        wlr_dc_version = v;
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -608,6 +621,156 @@ static int run_vptr(const char *output_name, int hold) {
     return 0;
 }
 
+// ---- ext-data-control-v1 ----
+struct dc_offer {
+    struct ext_data_control_offer_v1 *offer;
+    int has_text;
+};
+
+static const char dc_mime[] = "text/plain;charset=utf-8";
+static struct dc_offer *dc_cur_sel;
+static struct dc_offer *dc_cur_prim;
+
+static void dc_offer_mime(void *d, struct ext_data_control_offer_v1 *offer, const char *mime) {
+    (void)offer;
+    struct dc_offer *o = d;
+    if (!strcmp(mime, dc_mime)) o->has_text = 1;
+}
+static const struct ext_data_control_offer_v1_listener dc_offer_listener = {dc_offer_mime};
+
+static void dc_read_offer(const char *kind, struct ext_data_control_offer_v1 *offer, struct dc_offer **slot) {
+    if (*slot) {
+        ext_data_control_offer_v1_destroy((*slot)->offer);
+        free(*slot);
+        *slot = NULL;
+    }
+    if (!offer) {
+        say("%s null", kind);
+        return;
+    }
+    struct dc_offer *o = ext_data_control_offer_v1_get_user_data(offer);
+    *slot = o;
+    if (!o || !o->has_text) {
+        say("%s no-text", kind);
+        return;
+    }
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) < 0) exit(2);
+    ext_data_control_offer_v1_receive(offer, dc_mime, p[1]);
+    close(p[1]);
+    wl_display_flush(display);
+    char buf[256];
+    size_t len = 0;
+    while (len + 1 < sizeof buf) {
+        ssize_t n = read(p[0], buf + len, sizeof buf - 1 - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    close(p[0]);
+    buf[len] = '\0';
+    say("%s %s", kind, buf);
+}
+
+static void dc_dev_data_offer(void *d, struct ext_data_control_device_v1 *dev,
+                              struct ext_data_control_offer_v1 *offer) {
+    (void)d; (void)dev;
+    struct dc_offer *o = calloc(1, sizeof *o);
+    o->offer = offer;
+    ext_data_control_offer_v1_add_listener(offer, &dc_offer_listener, o);
+}
+static void dc_dev_selection(void *d, struct ext_data_control_device_v1 *dev,
+                             struct ext_data_control_offer_v1 *offer) {
+    (void)d; (void)dev;
+    dc_read_offer("selection", offer, &dc_cur_sel);
+}
+static void dc_dev_finished(void *d, struct ext_data_control_device_v1 *dev) {
+    (void)d; (void)dev;
+    say("finished");
+}
+static void dc_dev_primary(void *d, struct ext_data_control_device_v1 *dev,
+                           struct ext_data_control_offer_v1 *offer) {
+    (void)d; (void)dev;
+    dc_read_offer("primary", offer, &dc_cur_prim);
+}
+static const struct ext_data_control_device_v1_listener dc_dev_listener = {
+    dc_dev_data_offer, dc_dev_selection, dc_dev_finished, dc_dev_primary,
+};
+
+static int run_dc_watch(void) {
+    if (!ext_dc_manager || !seat) {
+        fprintf(stderr, "ext-data-control global missing\n");
+        return 1;
+    }
+    say("globals ext=%u wlr=%u", ext_dc_version, wlr_dc_version);
+    struct ext_data_control_device_v1 *dev = ext_data_control_manager_v1_get_data_device(ext_dc_manager, seat);
+    ext_data_control_device_v1_add_listener(dev, &dc_dev_listener, NULL);
+    wl_display_roundtrip(display);
+    say("watching");
+    while (wl_display_dispatch(display) != -1) {
+    }
+    return 0;
+}
+
+static int dc_cancelled;
+static void dc_src_send(void *d, struct ext_data_control_source_v1 *src, const char *mime, int32_t fd) {
+    (void)src;
+    const char *text = d;
+    size_t len = strlen(text), off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, text + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        off += (size_t)n;
+    }
+    close(fd);
+    say("sent %s", mime);
+}
+static void dc_src_cancelled(void *d, struct ext_data_control_source_v1 *src) {
+    (void)d;
+    ext_data_control_source_v1_destroy(src);
+    dc_cancelled = 1;
+    say("cancelled");
+}
+static const struct ext_data_control_source_v1_listener dc_src_listener = {dc_src_send, dc_src_cancelled};
+
+static int run_dc_set(const char *kind, const char *text) {
+    if (!ext_dc_manager || !seat) {
+        fprintf(stderr, "ext-data-control global missing\n");
+        return 1;
+    }
+    int primary = !strcmp(kind, "primary");
+    struct ext_data_control_device_v1 *dev = ext_data_control_manager_v1_get_data_device(ext_dc_manager, seat);
+    if (!strcmp(text, "clear")) {
+        if (primary) {
+            ext_data_control_device_v1_set_primary_selection(dev, NULL);
+        } else {
+            ext_data_control_device_v1_set_selection(dev, NULL);
+        }
+        wl_display_roundtrip(display);
+        say("cleared");
+        return 0;
+    }
+    struct ext_data_control_source_v1 *src = ext_data_control_manager_v1_create_data_source(ext_dc_manager);
+    ext_data_control_source_v1_add_listener(src, &dc_src_listener, (void *)text);
+    ext_data_control_source_v1_offer(src, dc_mime);
+    if (primary) {
+        ext_data_control_device_v1_set_primary_selection(dev, src);
+    } else {
+        ext_data_control_device_v1_set_selection(dev, src);
+    }
+    wl_display_roundtrip(display);
+    say("serving");
+    while (!dc_cancelled && wl_display_dispatch(display) != -1) {
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s win|panel|lock|power ...\n", argv[0]);
@@ -639,6 +802,12 @@ int main(int argc, char **argv) {
         const char *out = argc > 2 ? argv[2] : NULL;
         int hold = argc > 3 && !strcmp(argv[3], "hold");
         return run_vptr(out, hold);
+    }
+    if (!strcmp(mode, "dc-watch")) {
+        return run_dc_watch();
+    }
+    if (!strcmp(mode, "dc-set")) {
+        return run_dc_set(argc > 2 ? argv[2] : "clipboard", argc > 3 ? argv[3] : "");
     }
     if (!strcmp(mode, "power")) {
         int on = argc > 2 && !strcmp(argv[2], "on");

@@ -381,9 +381,12 @@ screencopy.
 
 ## Data control (`core/main.cpp`)
 
-wlroots implements `wlr-data-control-unstable-v1` entirely; Biome only creates
-the global. Sets go straight to `wlr_seat_set_selection`/
-`wlr_seat_set_primary_selection`, bypassing `core/input.cpp`'s request handlers.
+wlroots implements both `ext-data-control-v1` (standard replacement) and
+`wlr-data-control-unstable-v1` (kept for legacy clients like `wl-clipboard`)
+entirely; Biome only creates both globals. Both route sets through
+`wlr_seat_request_set_selection`/`wlr_seat_request_set_primary_selection` with
+a null seat client (skipping serial-origin validation), which `core/input.cpp`
+accepts unconditionally.
 
 - Unrestricted, like screencopy: any client can read/set both selections,
   including while locked. `security-context-v1` is the eventual fix.

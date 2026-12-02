@@ -43,13 +43,6 @@ session logs or design discussion.
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
 
-## 0.5.0 — virtual input & clipboard protocol (Phase 7)
-
-Pairs with Forest 0.13.0.
-
-- **`ext-data-control-v1`** (from the wlroots 0.20 bump) — unlocks Forest's
-  clipboard manager. Keep the wlr global too.
-
 ## 0.6.0 — input methods, tablets & sandboxing (Phase 7/8)
 
 - **Tablet input** (`tablet-v2`) — no pen/stylus support (`cursor.cpp` notes
@@ -65,9 +58,8 @@ Pairs with Forest 0.13.0.
 
 - **Explicit window state and backend ops** ([detail](review-2026-11.md#toplevel-state)).
   One state-apply path instead of four; xdg/Xwayland ops table.
-- **Adopt wlroots 0.20 features** (Biome now builds on 0.20.2). Remaining
-  after `ext-data-control-v1` (0.5.0): `color-management-v1` / HDR (Hyprland
-  and Sway 1.12 have it on wlroots 0.20).
+- **Adopt wlroots 0.20 features** (Biome now builds on 0.20.2). Remaining:
+  `color-management-v1` / HDR (Hyprland and Sway 1.12 have it on wlroots 0.20).
 - **Per-window urgency in the taskbar.** Biome marks windows urgent
   (decoration, switcher, `ext-workspace-v1` workspace state), but
   `wlr-foreign-toplevel-management` v3 has no urgent state to tell Forest's
