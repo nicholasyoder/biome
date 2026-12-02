@@ -175,7 +175,7 @@ struct BiomeConstraints {
     wlr_pointer_constraint_v1 *active = nullptr;
 };
 
-// core/input.cpp: device hotplug and seat requests.
+// core/input.cpp: device hotplug, virtual input and seat requests.
 struct BiomeInput {
     BiomeServer *server = nullptr;
     wl_listener new_input = {};
@@ -184,6 +184,10 @@ struct BiomeInput {
     wl_listener request_set_primary_selection = {};
     wl_listener request_start_drag = {};
     wl_listener start_drag = {};
+    wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager = nullptr;
+    wl_listener new_virtual_keyboard = {};
+    wlr_virtual_pointer_manager_v1 *virtual_pointer_manager = nullptr;
+    wl_listener new_virtual_pointer = {};
     wl_list keyboards = {};
 };
 

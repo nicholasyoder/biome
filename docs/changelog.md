@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Add virtual input (`virtual-keyboard-unstable-v1` and `wlr-virtual-pointer-unstable-v1`) for on-screen keyboards, remote-desktop input injection, and accessibility/automation tools
   - Trim `biome-portals.conf` to route `GlobalShortcuts` to Biome, `ScreenCast`/`Screenshot` to `xdg-desktop-portal-wlr`, and `default` to GTK, enabling screen sharing through Biome's existing capture protocols
 
 * Release 0.4.0 - 2026-11-29

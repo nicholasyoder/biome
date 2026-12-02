@@ -47,9 +47,6 @@ session logs or design discussion.
 
 Pairs with Forest 0.13.0.
 
-- **Virtual input** (`virtual-keyboard-unstable-v1`,
-  `virtual-pointer-unstable-v1`) — on-screen keyboards, remote-desktop/
-  screen-share input injection (wayvnc-style), accessibility input tools.
 - **`ext-data-control-v1`** (from the wlroots 0.20 bump) — unlocks Forest's
   clipboard manager. Keep the wlr global too.
 

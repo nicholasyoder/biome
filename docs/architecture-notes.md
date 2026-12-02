@@ -389,6 +389,26 @@ the global. Sets go straight to `wlr_seat_set_selection`/
   including while locked. `security-context-v1` is the eventual fix.
 - Xwayland picks up data-control sets through the normal seat selection path.
 
+## Virtual input (`core/input.cpp`)
+
+`zwp_virtual_keyboard_manager_v1` and `zwlr_virtual_pointer_manager_v1` feed
+the same keyboard/cursor pipelines as physical devices (shortcuts, idle
+activity, pointer constraints, session-lock focus all apply uniformly).
+
+- Unrestricted, like screencopy and data-control: any client can inject input
+  (including into the lock screen, needed for OSKs/remote unlock);
+  `security-context-v1` is the eventual fix.
+- Virtual keyboards supply their own keymap; creation doesn't replace an
+  already-active seat keyboard (avoids broadcasting `NO_KEYMAP`), and
+  destroying the active keyboard restores a remaining one (preferring a
+  physical keyboard) so short-lived tools like `wtype` don't leave clients on a
+  stale keymap or a null seat keyboard. `focus_toplevel()` records seat focus
+  even with no keyboard attached, so a window mapped on a keyboardless session
+  receives input once a virtual keyboard connects.
+- Virtual pointers honoring `suggested_output` track `output->events.destroy`
+  to clear `wlr_cursor_map_input_to_output()`, which wlroots does not clear
+  itself.
+
 ## xdg-activation (`desktop/xdg_activation.cpp`)
 
 Only path for a client to raise an already-open window (single-instance
