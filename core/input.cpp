@@ -14,6 +14,8 @@
 
 
 static void server_new_input(wl_listener *listener, void *data);
+static void server_new_virtual_keyboard(wl_listener *listener, void *data);
+static void server_new_virtual_pointer(wl_listener *listener, void *data);
 static void seat_request_cursor(wl_listener *listener, void *data);
 static void seat_request_set_selection(wl_listener *listener, void *data);
 static void seat_request_set_primary_selection(wl_listener *listener, void *data);
@@ -36,9 +38,21 @@ void input_init(BiomeServer *server) {
     wl_signal_add(&server->seat->events.request_start_drag, &server->input.request_start_drag);
     server->input.start_drag.notify = seat_start_drag;
     wl_signal_add(&server->seat->events.start_drag, &server->input.start_drag);
+
+    server->input.virtual_keyboard_manager = wlr_virtual_keyboard_manager_v1_create(server->display);
+    server->input.new_virtual_keyboard.notify = server_new_virtual_keyboard;
+    wl_signal_add(&server->input.virtual_keyboard_manager->events.new_virtual_keyboard,
+        &server->input.new_virtual_keyboard);
+
+    server->input.virtual_pointer_manager = wlr_virtual_pointer_manager_v1_create(server->display);
+    server->input.new_virtual_pointer.notify = server_new_virtual_pointer;
+    wl_signal_add(&server->input.virtual_pointer_manager->events.new_virtual_pointer,
+        &server->input.new_virtual_pointer);
 }
 
 void input_finish(BiomeServer *server) {
+    wl_list_remove(&server->input.new_virtual_pointer.link);
+    wl_list_remove(&server->input.new_virtual_keyboard.link);
     wl_list_remove(&server->input.new_input.link);
     wl_list_remove(&server->input.request_cursor.link);
     wl_list_remove(&server->input.request_set_selection.link);
@@ -71,12 +85,11 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     idle_notify_activity(server);
 
     uint32_t keycode = event->keycode + 8; // libinput keycode -> xkbcommon
-    const xkb_keysym_t *syms;
-    int nsyms = xkb_state_key_get_syms(
-        keyboard->wlr->xkb_state, keycode, &syms);
-
+    const xkb_keysym_t *syms = nullptr;
+    int nsyms = 0;
     xkb_keysym_t level0 = XKB_KEY_NoSymbol;
-    {
+    if (keyboard->wlr->xkb_state != nullptr && keyboard->wlr->keymap != nullptr) {
+        nsyms = xkb_state_key_get_syms(keyboard->wlr->xkb_state, keycode, &syms);
         const xkb_keysym_t *base;
         const xkb_layout_index_t layout = xkb_state_key_get_layout(keyboard->wlr->xkb_state, keycode);
         if (xkb_keymap_key_get_syms_by_level(keyboard->wlr->keymap, keycode, layout, 0, &base) > 0) {
@@ -172,30 +185,50 @@ void input_update_seat_capabilities(BiomeServer *server) {
 static void keyboard_handle_destroy(wl_listener *listener, void *data) {
     (void)data;
     BiomeKeyboard *keyboard = wl_container_of(listener, keyboard, destroy);
+    BiomeServer *server = keyboard->server;
+    wlr_keyboard *wlr = keyboard->wlr;
     wl_list_remove(&keyboard->modifiers.link);
     wl_list_remove(&keyboard->key.link);
     wl_list_remove(&keyboard->destroy.link);
     wl_list_remove(&keyboard->link);
-    release_keyboard_bindings(keyboard->server, keyboard->wlr);
-    input_update_seat_capabilities(keyboard->server);
+    release_keyboard_bindings(server, wlr);
     free(keyboard);
+
+    // Restore the seat's active keyboard (preferring a physical one) so a
+    // transient virtual keyboard doesn't leave the seat without a keyboard or keymap.
+    wlr_keyboard *active = wlr_seat_get_keyboard(server->seat);
+    if (active == wlr || active == nullptr) {
+        wlr_keyboard *fallback = nullptr;
+        BiomeKeyboard *kb;
+        wl_list_for_each(kb, &server->input.keyboards, link) {
+            if (wlr_input_device_get_virtual_keyboard(&kb->wlr->base) == nullptr) {
+                fallback = kb->wlr;
+                break;
+            }
+            if (fallback == nullptr || (fallback->keymap == nullptr && kb->wlr->keymap != nullptr)) {
+                fallback = kb->wlr;
+            }
+        }
+        wlr_seat_set_keyboard(server->seat, fallback);
+    }
+    input_update_seat_capabilities(server);
 }
 
-static void server_new_keyboard(BiomeServer *server, wlr_input_device *device) {
-    wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
-
+static void attach_keyboard(BiomeServer *server, wlr_keyboard *wlr_keyboard, bool is_virtual) {
     auto *keyboard = static_cast<BiomeKeyboard *>(calloc(1, sizeof(BiomeKeyboard)));
     keyboard->server = server;
     keyboard->wlr = wlr_keyboard;
 
-    // Default XKB keymap (e.g. layout = "us").
-    xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    xkb_keymap *keymap = xkb_keymap_new_from_names(context, nullptr,
-        XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (!is_virtual) {
+        // Default XKB keymap (e.g. layout = "us"). Virtual keyboards supply their own.
+        xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        xkb_keymap *keymap = xkb_keymap_new_from_names(context, nullptr,
+            XKB_KEYMAP_COMPILE_NO_FLAGS);
 
-    wlr_keyboard_set_keymap(wlr_keyboard, keymap);
-    xkb_keymap_unref(keymap);
-    xkb_context_unref(context);
+        wlr_keyboard_set_keymap(wlr_keyboard, keymap);
+        xkb_keymap_unref(keymap);
+        xkb_context_unref(context);
+    }
     wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
 
     keyboard->modifiers.notify = keyboard_handle_modifiers;
@@ -203,14 +236,74 @@ static void server_new_keyboard(BiomeServer *server, wlr_input_device *device) {
     keyboard->key.notify = keyboard_handle_key;
     wl_signal_add(&wlr_keyboard->events.key, &keyboard->key);
     keyboard->destroy.notify = keyboard_handle_destroy;
-    wl_signal_add(&device->events.destroy, &keyboard->destroy);
+    wl_signal_add(&wlr_keyboard->base.events.destroy, &keyboard->destroy);
 
-    wlr_seat_set_keyboard(server->seat, keyboard->wlr);
+    // Avoid broadcasting NO_KEYMAP from a fresh virtual keyboard while another is active.
+    if (!is_virtual || wlr_seat_get_keyboard(server->seat) == nullptr) {
+        wlr_seat_set_keyboard(server->seat, keyboard->wlr);
+    }
     wl_list_insert(&server->input.keyboards, &keyboard->link);
+}
+
+static void server_new_keyboard(BiomeServer *server, wlr_input_device *device) {
+    attach_keyboard(server, wlr_keyboard_from_input_device(device), false);
 }
 
 static void server_new_pointer(BiomeServer *server, wlr_input_device *device) {
     wlr_cursor_attach_input_device(server->cursor, device);
+}
+
+static void server_new_virtual_keyboard(wl_listener *listener, void *data) {
+    BiomeServer *server = biome_server_from(listener, BiomeInput, new_virtual_keyboard);
+    auto *vk = static_cast<wlr_virtual_keyboard_v1 *>(data);
+    attach_keyboard(server, &vk->keyboard, true);
+    input_update_seat_capabilities(server);
+}
+
+// Tracks a virtual pointer's suggested_output mapping; wlr_cursor does not
+// clear mapped_output when an output is destroyed.
+struct BiomeVirtualPointer {
+    BiomeServer *server = nullptr;
+    wlr_input_device *device = nullptr;
+    wlr_output *output = nullptr;
+    wl_listener device_destroy = {};
+    wl_listener output_destroy = {};
+};
+
+static void virtual_pointer_handle_output_destroy(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeVirtualPointer *vp = wl_container_of(listener, vp, output_destroy);
+    wlr_cursor_map_input_to_output(vp->server->cursor, vp->device, nullptr);
+    wl_list_remove(&vp->output_destroy.link);
+    vp->output = nullptr;
+}
+
+static void virtual_pointer_handle_destroy(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeVirtualPointer *vp = wl_container_of(listener, vp, device_destroy);
+    wl_list_remove(&vp->device_destroy.link);
+    if (vp->output != nullptr) {
+        wl_list_remove(&vp->output_destroy.link);
+    }
+    free(vp);
+}
+
+static void server_new_virtual_pointer(wl_listener *listener, void *data) {
+    BiomeServer *server = biome_server_from(listener, BiomeInput, new_virtual_pointer);
+    auto *event = static_cast<wlr_virtual_pointer_v1_new_pointer_event *>(data);
+    wlr_input_device *device = &event->new_pointer->pointer.base;
+    wlr_cursor_attach_input_device(server->cursor, device);
+    if (event->suggested_output != nullptr) {
+        wlr_cursor_map_input_to_output(server->cursor, device, event->suggested_output);
+        auto *vp = static_cast<BiomeVirtualPointer *>(calloc(1, sizeof(BiomeVirtualPointer)));
+        vp->server = server;
+        vp->device = device;
+        vp->output = event->suggested_output;
+        vp->device_destroy.notify = virtual_pointer_handle_destroy;
+        wl_signal_add(&device->events.destroy, &vp->device_destroy);
+        vp->output_destroy.notify = virtual_pointer_handle_output_destroy;
+        wl_signal_add(&event->suggested_output->events.destroy, &vp->output_destroy);
+    }
 }
 
 static void server_new_input(wl_listener *listener, void *data) {

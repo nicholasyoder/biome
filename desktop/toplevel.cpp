@@ -281,17 +281,15 @@ void focus_toplevel(BiomeToplevel *toplevel) {
         wlr_xwayland_surface_restack(toplevel->xwayland_surface, nullptr, XCB_STACK_MODE_ABOVE);
     }
     set_toplevel_focused(toplevel, true);
-    if (keyboard == nullptr) {
-        return;
-    }
+    const uint32_t *keycodes = keyboard ? keyboard->keycodes : nullptr;
+    const size_t num_keycodes = keyboard ? keyboard->num_keycodes : 0;
+    const wlr_keyboard_modifiers *modifiers = keyboard ? &keyboard->modifiers : nullptr;
     // xdg_popup_unmap runs before wlroots ends the popup's keyboard grab,
     // whose .enter is a no-op - bypass it or the enter is silently dropped.
     if (from_own_popup) {
-        wlr_seat_keyboard_enter(seat, surface,
-            keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+        wlr_seat_keyboard_enter(seat, surface, keycodes, num_keycodes, modifiers);
     } else {
-        wlr_seat_keyboard_notify_enter(seat, surface,
-            keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+        wlr_seat_keyboard_notify_enter(seat, surface, keycodes, num_keycodes, modifiers);
     }
 }
 

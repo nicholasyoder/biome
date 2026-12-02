@@ -8,6 +8,8 @@
 //   power on|off          set every output's DPMS mode, then exit
 //   workspaces <id>       list ext-workspace handles, activate <id>, report the result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
+//   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
+//   vptr [output] [hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 #define _GNU_SOURCE
 #include <stdarg.h>
 #include <stdio.h>
@@ -21,8 +23,10 @@
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -39,6 +43,10 @@ static struct wl_seat *seat;
 static struct ext_workspace_manager_v1 *workspace_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct wp_presentation *presentation;
+static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
+static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
+static struct zwlr_virtual_pointer_v1 *active_vptr;
+static char active_vptr_output[32];
 static uint32_t presentation_version;
 static uint32_t presentation_clock_id;
 static int have_clock_id;
@@ -115,12 +123,45 @@ static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t delay) 
 }
 static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat};
 
+// ---- pointer ----
+static void ptr_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *surf, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)s; (void)x; (void)y;
+    say("pointer-enter %s", surface_name(surf));
+}
+static void ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *surf) {
+    (void)d; (void)p; (void)s;
+    say("pointer-leave %s", surface_name(surf));
+}
+static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)t;
+    say("pointer-motion %.0f %.0f", wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void ptr_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
+    (void)d; (void)p; (void)s; (void)t;
+    say("pointer-button %u %s", b, st == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
+}
+static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t val) {
+    (void)d; (void)p; (void)t; (void)val;
+    say("pointer-axis %u", axis);
+}
+static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+static void ptr_axis_source(void *d, struct wl_pointer *p, uint32_t src) { (void)d; (void)p; (void)src; }
+static void ptr_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
+static void ptr_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t dsc) { (void)d; (void)p; (void)a; (void)dsc; }
+static const struct wl_pointer_listener ptr_listener = {
+    ptr_enter, ptr_leave, ptr_motion, ptr_button, ptr_axis, ptr_frame, ptr_axis_source, ptr_axis_stop, ptr_axis_discrete,
+};
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     (void)d;
-    static int have_kb;
+    static int have_kb, have_ptr;
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !have_kb) {
         have_kb = 1;
         wl_keyboard_add_listener(wl_seat_get_keyboard(s), &kb_listener, NULL);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !have_ptr) {
+        have_ptr = 1;
+        wl_pointer_add_listener(wl_seat_get_pointer(s), &ptr_listener, NULL);
     }
 }
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
@@ -302,6 +343,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         presentation_version = v;
         presentation = wl_registry_bind(r, name, &wp_presentation_interface, v < 2 ? v : 2);
         wp_presentation_add_listener(presentation, &presentation_listener, NULL);
+    } else if (!strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name)) {
+        vk_manager = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
+    } else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
+        vp_manager = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, v < 2 ? v : 2);
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -325,6 +370,12 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
     for (int i = 0; i < MAX_OUTPUTS; i++) {
         if (outputs[i].wl && outputs[i].global == name) {
             say("output-removed %s", outputs[i].name);
+            if (active_vptr && active_vptr_output[0] && !strcmp(outputs[i].name, active_vptr_output)) {
+                zwlr_virtual_pointer_v1_motion_absolute(active_vptr, 10, 500, 500, 1000, 1000);
+                zwlr_virtual_pointer_v1_frame(active_vptr);
+                wl_display_flush(display);
+                say("vptr-after-unplug");
+            }
         }
     }
 }
@@ -364,9 +415,22 @@ static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, ui
 }
 static const struct zxdg_toplevel_decoration_v1_listener deco_listener = {deco_configure};
 
+static void surf_enter(void *d, struct wl_surface *s, struct wl_output *o) {
+    (void)d; (void)s;
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs[i].wl == o) {
+            say("surface-enter %s", outputs[i].name);
+            return;
+        }
+    }
+}
+static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
+static const struct wl_surface_listener surface_listener = {surf_enter, surf_leave};
+
 static void run_window(const char *title, int remap, int ssd) {
     xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
     struct wl_surface *s = wl_compositor_create_surface(compositor);
+    wl_surface_add_listener(s, &surface_listener, NULL);
     window_surface = s;
     struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
     xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
@@ -463,6 +527,87 @@ static int run_presentation(void) {
     return 0;
 }
 
+static int run_vkey(uint32_t keycode, int hold) {
+    if (!vk_manager || !seat) {
+        fprintf(stderr, "virtual-keyboard global missing\n");
+        return 1;
+    }
+    static const char keymap[] =
+        "xkb_keymap {\n"
+        "xkb_keycodes { <AC01> = 38; };\n"
+        "xkb_types { type \"ONE_LEVEL\" { modifiers = none; }; };\n"
+        "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
+        "xkb_symbols { key <AC01> { [ a ] }; };\n"
+        "};\n";
+    int fd = memfd_create("vkeymap", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, keymap, sizeof(keymap)) != (ssize_t)sizeof(keymap)) {
+        return 2;
+    }
+    struct zwp_virtual_keyboard_v1 *vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
+    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(keymap));
+    close(fd);
+    // Let other clients bind wl_keyboard after WL_SEAT_CAPABILITY_KEYBOARD is advertised.
+    wl_display_roundtrip(display);
+    usleep(50000);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+    zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+    wl_display_roundtrip(display);
+    say("vkey-done");
+    if (hold) {
+        while (wl_display_dispatch(display) != -1) {
+        }
+    }
+    zwp_virtual_keyboard_v1_destroy(vk);
+    wl_display_roundtrip(display);
+    return 0;
+}
+
+static int run_vptr(const char *output_name, int hold) {
+    if (!vp_manager) {
+        fprintf(stderr, "virtual-pointer global missing\n");
+        return 1;
+    }
+    struct wl_output *target = NULL;
+    if (output_name && strcmp(output_name, "-") != 0) {
+        for (int i = 0; i < MAX_OUTPUTS; i++) {
+            if (outputs[i].wl && !strcmp(outputs[i].name, output_name)) {
+                target = outputs[i].wl;
+                break;
+            }
+        }
+        if (!target) {
+            fprintf(stderr, "output %s not found\n", output_name);
+            return 1;
+        }
+        snprintf(active_vptr_output, sizeof active_vptr_output, "%s", output_name);
+    }
+    struct zwlr_virtual_pointer_v1 *vp = target
+        ? zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(vp_manager, seat, target)
+        : zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vp_manager, seat);
+    active_vptr = vp;
+    zwlr_virtual_pointer_v1_motion_absolute(vp, 1, 500, 500, 1000, 1000);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_motion(vp, 2, wl_fixed_from_int(5), wl_fixed_from_int(5));
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_button(vp, 3, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_button(vp, 4, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_axis_source(vp, WL_POINTER_AXIS_SOURCE_WHEEL);
+    zwlr_virtual_pointer_v1_axis_discrete(vp, 5, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(15), 1);
+    zwlr_virtual_pointer_v1_frame(vp);
+    wl_display_roundtrip(display);
+    say("vptr-done");
+    if (hold) {
+        while (wl_display_dispatch(display) != -1) {
+        }
+    }
+    zwlr_virtual_pointer_v1_destroy(vp);
+    wl_display_roundtrip(display);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s win|panel|lock|power ...\n", argv[0]);
@@ -484,6 +629,16 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "presentation")) {
         return run_presentation();
+    }
+    if (!strcmp(mode, "vkey")) {
+        uint32_t code = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 30;
+        int hold = argc > 3 && !strcmp(argv[3], "hold");
+        return run_vkey(code, hold);
+    }
+    if (!strcmp(mode, "vptr")) {
+        const char *out = argc > 2 ? argv[2] : NULL;
+        int hold = argc > 3 && !strcmp(argv[3], "hold");
+        return run_vptr(out, hold);
     }
     if (!strcmp(mode, "power")) {
         int on = argc > 2 && !strcmp(argv[2], "on");
