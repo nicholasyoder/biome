@@ -181,11 +181,17 @@ synchronously, unlike the frontend's async `Request`-object protocol.
 
 Broker wiring needs two git-tracked files installed to real
 `xdg-desktop-portal` search paths: `data/xdg-desktop-portal/portals/biome.portal`
-and `data/xdg-desktop-portal/biome-portals.conf`. No `.service`
-D-Bus-activation file is shipped — Biome self-registers at startup since
-it's the compositor and is always already running by the time a portal
-call could make sense; a D-Bus-activation `Exec=` here would risk launching
-a second `biome` process as a side effect of a stray portal call.
+and `data/xdg-desktop-portal/biome-portals.conf`. `biome-portals.conf` routes
+only `GlobalShortcuts` to `biome`, `ScreenCast`/`Screenshot` to `wlr`
+(`xdg-desktop-portal-wlr`, over Biome's `ext-image-copy-capture-v1` and
+`ext-foreign-toplevel-list-v1` globals — no in-Biome `ScreenCast` backend), and
+`default` to `gtk`. Desktop shells ship their own `<shell>-portals.conf` (and
+optional `xdg-desktop-portal-wlr` chooser config) rather than relying on `biome`
+in `DesktopNames`. No `.service` D-Bus-activation file is shipped — Biome
+self-registers at startup since it's the compositor and is always already
+running by the time a portal call could make sense; a D-Bus-activation `Exec=`
+here would risk launching a second `biome` process as a side effect of a stray
+portal call.
 
 D-Bus dispatch inside Biome rides on the Qt/GLib event loop bridge (see
 that section); any future Qt/D-Bus `ipc/` module needs nothing extra.
