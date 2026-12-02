@@ -1,6 +1,9 @@
 Changelog
 ============
 
+* Unreleased
+  - Trim `biome-portals.conf` to route `GlobalShortcuts` to Biome, `ScreenCast`/`Screenshot` to `xdg-desktop-portal-wlr`, and `default` to GTK, enabling screen sharing through Biome's existing capture protocols
+
 * Release 0.4.0 - 2026-11-29
   - Add presentation-time (`wp_presentation` v2) for vsync-aware frame-timing feedback in video players, games, and toolkits
   - Fall back to the built-in theme when an external theme has no `biome.css` layer (even if it has `shared.css`), refresh the built-in theme to match Forest's consolidated Round-Dark palette and menu styles, and require `ForestTheme >= 0.12.0` at build time

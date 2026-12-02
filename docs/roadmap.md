@@ -43,21 +43,15 @@ session logs or design discussion.
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
 
-## 0.5.0 — screen sharing & virtual input (Phase 7)
+## 0.5.0 — virtual input & clipboard protocol (Phase 7)
 
 Pairs with Forest 0.13.0.
 
-- **Screen sharing (portal `ScreenCast`)** — first check whether
-  xdg-desktop-portal-wlr (via the portal config item below) is enough; only
-  add an in-Biome `ScreenCast` backend if it isn't.
 - **Virtual input** (`virtual-keyboard-unstable-v1`,
   `virtual-pointer-unstable-v1`) — on-screen keyboards, remote-desktop/
   screen-share input injection (wayvnc-style), accessibility input tools.
 - **`ext-data-control-v1`** (from the wlroots 0.20 bump) — unlocks Forest's
   clipboard manager. Keep the wlr global too.
-- **Portal config ownership** ([detail](review-2026-11.md#portal-config)). Trim
-  `biome-portals.conf` to what Biome implements; capture via
-  xdg-desktop-portal-wlr. Pairs with Forest 0.13.0.
 
 ## 0.6.0 — input methods, tablets & sandboxing (Phase 7/8)
 

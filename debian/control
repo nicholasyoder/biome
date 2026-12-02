@@ -10,7 +10,7 @@ Rules-Requires-Root: no
 Package: biome
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: xdg-desktop-portal
+Recommends: xdg-desktop-portal, xdg-desktop-portal-wlr
 Description: fixed-policy Wayland compositor for Forest
  Biome is an opinionated, single-policy Wayland compositor built on
  wlroots, used as Forest's compositor. It is not user-configurable

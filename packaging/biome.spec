@@ -22,6 +22,7 @@ BuildRequires:  cmake(ForestTheme) >= 0.12.0
 
 Requires:       xorg-x11-server-Xwayland
 Recommends:     xdg-desktop-portal
+Recommends:     xdg-desktop-portal-wlr
 
 %description
 Biome is an opinionated, single-policy Wayland compositor built on
