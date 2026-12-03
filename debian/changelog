@@ -1,3 +1,16 @@
+biome (0.5.0) unstable; urgency=medium
+
+  * Add `ext-data-control-v1` for clipboard managers while keeping
+    `wlr-data-control-unstable-v1` for legacy clients
+  * Add virtual input (`virtual-keyboard-unstable-v1` and
+    `wlr-virtual-pointer-unstable-v1`) for on-screen keyboards, remote-desktop
+    input injection, and accessibility/automation tools
+  * Trim `biome-portals.conf` to route `GlobalShortcuts` to Biome,
+    `ScreenCast`/`Screenshot` to `xdg-desktop-portal-wlr`, and `default` to
+    GTK, enabling screen sharing through Biome's existing capture protocols
+
+ -- Nicholas Yoder <nicholasyoder@proton.me>  Wed, 02 Dec 2026 12:00:00 -0500
+
 biome (0.4.0) unstable; urgency=medium
 
   * Add presentation-time (`wp_presentation` v2) for vsync-aware frame-timing

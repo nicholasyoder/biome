@@ -1,7 +1,7 @@
 Changelog
 ============
 
-* Unreleased
+* Release 0.5.0 - 2026-12-02
   - Add `ext-data-control-v1` for clipboard managers while keeping `wlr-data-control-unstable-v1` for legacy clients
   - Add virtual input (`virtual-keyboard-unstable-v1` and `wlr-virtual-pointer-unstable-v1`) for on-screen keyboards, remote-desktop input injection, and accessibility/automation tools
   - Trim `biome-portals.conf` to route `GlobalShortcuts` to Biome, `ScreenCast`/`Screenshot` to `xdg-desktop-portal-wlr`, and `default` to GTK, enabling screen sharing through Biome's existing capture protocols

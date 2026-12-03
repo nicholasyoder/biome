@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.4.0
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -53,6 +53,16 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Wed Dec 02 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.5.0-1
+- Add `ext-data-control-v1` for clipboard managers while keeping
+  `wlr-data-control-unstable-v1` for legacy clients
+- Add virtual input (`virtual-keyboard-unstable-v1` and
+  `wlr-virtual-pointer-unstable-v1`) for on-screen keyboards, remote-desktop
+  input injection, and accessibility/automation tools
+- Trim `biome-portals.conf` to route `GlobalShortcuts` to Biome,
+  `ScreenCast`/`Screenshot` to `xdg-desktop-portal-wlr`, and `default` to GTK,
+  enabling screen sharing through Biome's existing capture protocols
+
 * Sun Nov 29 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.4.0-1
 - Add presentation-time (`wp_presentation` v2) for vsync-aware frame-timing
   feedback in video players, games, and toolkits

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 # C: the integration test client and shim (tests/integration).
-project(biome VERSION 0.4.0 LANGUAGES CXX C)
+project(biome VERSION 0.5.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
