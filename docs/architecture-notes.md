@@ -376,8 +376,8 @@ screencopy.
   (minimized/other-workspace) windows and would include windows stacked above.
 - One source per toplevel, created on first request, freed with the scene.
 - Frames are only sent on damage, so a static window yields one frame.
-- Unlike output sources, toplevel sources keep producing window contents
-  while locked.
+- Toplevel capture scenes are disabled (`foreign_toplevel_set_capture_blank`)
+  while the session is locked so window contents are blanked on lock.
 
 ## Data control (`core/main.cpp`)
 
