@@ -68,8 +68,9 @@ unlock; the same holds in sway. An abandoned lock tints the rects red
 has committed a frame since the lock began; with no enabled output it's
 sent at once (unlit outputs show nothing and come back covered).
 
-Deliberately out of scope: restricting the session-lock global to a
-privileged client (no client-allowlist mechanism yet).
+- Restricted from sandboxed clients and Xwayland via `security-context-v1`
+  global filtering (see "Security context & global filtering"). Unsandboxed
+  clients can still bind it (no per-binary allowlist).
 
 ## Qt/GLib event loop bridge (`core/qt_glib_bridge.{h,cpp}`)
 
@@ -359,15 +360,14 @@ Layer-shell surfaces fade in/out compositor-side (per-frame
 wlroots implements `wlr-screencopy-unstable-v1` entirely; Biome only creates
 the global.
 
-- Unrestricted: any client, sandboxed or not, can capture. Same stance as
-  session-lock (no allowlist mechanism); `security-context-v1` (Phase 8) is
-  the eventual fix.
+- Withheld from sandboxed clients and Xwayland (see "Security context & global
+  filtering"); unsandboxed host clients can still capture.
 - Captures while locked show the lock screen: it copies what's presented.
 
 ## Image copy capture (`desktop/foreign_toplevel.cpp`)
 
 `ext-image-copy-capture-v1` with output and foreign-toplevel sources (wlroots
-implements both; Biome creates the globals). Same unrestricted stance as
+implements both; Biome creates the globals). Same filtering policy as
 screencopy.
 
 - Each `BiomeForeignToplevel` owns a private always-enabled `wlr_scene` holding
@@ -388,8 +388,9 @@ entirely; Biome only creates both globals. Both route sets through
 a null seat client (skipping serial-origin validation), which `core/input.cpp`
 accepts unconditionally.
 
-- Unrestricted, like screencopy: any client can read/set both selections,
-  including while locked. `security-context-v1` is the eventual fix.
+- Withheld from sandboxed clients and Xwayland (see "Security context & global
+  filtering"); unsandboxed clipboard managers can still read/set both
+  selections, including while locked.
 - Xwayland picks up data-control sets through the normal seat selection path.
 
 ## Virtual input (`core/input.cpp`)
@@ -398,9 +399,9 @@ accepts unconditionally.
 the same keyboard/cursor pipelines as physical devices (shortcuts, idle
 activity, pointer constraints, session-lock focus all apply uniformly).
 
-- Unrestricted, like screencopy and data-control: any client can inject input
-  (including into the lock screen, needed for OSKs/remote unlock);
-  `security-context-v1` is the eventual fix.
+- Withheld from sandboxed clients and Xwayland (see "Security context & global
+  filtering"); unsandboxed OSKs/remote-desktop tools can still inject input
+  (including into the lock screen).
 - Virtual keyboards supply their own keymap; creation doesn't replace an
   already-active seat keyboard (avoids broadcasting `NO_KEYMAP`), and
   destroying the active keyboard restores a remaining one (preferring a
@@ -411,6 +412,34 @@ activity, pointer constraints, session-lock focus all apply uniformly).
 - Virtual pointers honoring `suggested_output` track `output->events.destroy`
   to clear `wlr_cursor_map_input_to_output()`, which wlroots does not clear
   itself.
+
+## Security context & global filtering (`core/security.cpp`, `core/peer_sandbox.cpp`)
+
+`security_init()` installs `wl_display_set_global_filter()` before any Wayland
+global is created and advertises `wp_security_context_manager_v1` (via
+`wlr_security_context_manager_v1`).
+
+- **Deny-list:** 18 privileged globals (capture, toplevel/workspace management,
+  data-control, virtual input, output/power/gamma, layer-shell, session-lock,
+  idle-notify, and `wp_security_context_manager_v1` itself) are withheld from
+  sandboxed clients and from Xwayland. `xwayland_shell_v1` is exposed only to
+  Xwayland's own `wl_client`.
+- **Classification order:** Xwayland is checked first by comparing against
+  `xwayland->server->client` (its `socketpair` carries Biome's own PID). For
+  other clients, `wlr_security_context_manager_v1_lookup_client()` catches
+  Flatpak 1.15+ and any `security-context-v1` sandbox; otherwise a fail-closed
+  fallback verifies `SO_PEERPIDFD` against `wl_client_get_credentials()` PID,
+  inspects `/proc/<pid>` for `/.flatpak-info`, AppArmor `snap.*` labels, or
+  `/meta/snap.yaml` inside a non-host root (`O_NOFOLLOW | O_NONBLOCK`), and
+  re-checks `poll(pidfd, 0) == 0` after reading to prevent PID-reuse races.
+  Any inspection error (non-dumpable peer, unmapped PID namespace, exited peer,
+  missing `SO_PEERPIDFD`) fails closed.
+- **Per-client cache & `PR_SET_DUMPABLE` invariant:** fallback classification
+  is cached on each `wl_client` via `wl_client_add_destroy_listener()` so
+  subsequent filter callbacks do zero syscalls. Trusted clients that drop
+  `PR_SET_DUMPABLE` (e.g. `forest-lockscreen`) must call `prctl(PR_SET_DUMPABLE,
+  0)` *after* their initial Wayland registry roundtrip so the cached trust is
+  already recorded before `/proc/<pid>/root` becomes unreadable.
 
 ## xdg-activation (`desktop/xdg_activation.cpp`)
 

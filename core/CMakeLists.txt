@@ -49,6 +49,10 @@ add_executable(biome
     touch_store.cpp
     pointer_constraints.h
     pointer_constraints.cpp
+    peer_sandbox.h
+    peer_sandbox.cpp
+    security.h
+    security.cpp
     qt_glib_bridge.h
     qt_glib_bridge.cpp
     wlroots.hpp

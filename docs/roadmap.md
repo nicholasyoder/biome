@@ -41,12 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **`security-context-v1` & privileged global filtering** ([detail](security-hardening.md#global-filtering)).
-  Withhold privileged globals (capture, toplevel/workspace, data-control,
-  virtual input, output/power/gamma, layer-shell, session-lock, idle,
-  security-context) from sandboxed clients and Xwayland via
-  `wl_display_set_global_filter`, with a fail-closed `SO_PEERPIDFD` +
-  Flatpak/Snap `/proc` fallback and `xwayland_shell_v1` isolation.
 - **Lock, overlay & untrusted-input hardening** ([detail](security-hardening.md#lock-and-input-hardening)).
   Reject `request_start_drag` while locked; reject new per-toplevel capture
   requests and revoke active capture sources on lock; suppress non-VT global

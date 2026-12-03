@@ -88,12 +88,15 @@ void foreign_toplevel_init(BiomeServer *server) {
     server->ftl.ext_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);
 
     // Screen capture: screencopy and ext-image-copy-capture with output and per-window sources.
-    wlr_screencopy_manager_v1_create(server->display);
-    wlr_ext_image_copy_capture_manager_v1_create(server->display, 1);
-    wlr_ext_output_image_capture_source_manager_v1_create(server->display, 1);
-    auto *capture_manager = wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(server->display, 1);
+    server->ftl.screencopy_manager = wlr_screencopy_manager_v1_create(server->display);
+    server->ftl.capture_manager = wlr_ext_image_copy_capture_manager_v1_create(server->display, 1);
+    server->ftl.output_capture_source_manager =
+        wlr_ext_output_image_capture_source_manager_v1_create(server->display, 1);
+    server->ftl.toplevel_capture_source_manager =
+        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(server->display, 1);
     server->ftl.capture_request.notify = handle_capture_request;
-    wl_signal_add(&capture_manager->events.new_request, &server->ftl.capture_request);
+    wl_signal_add(&server->ftl.toplevel_capture_source_manager->events.new_request,
+                  &server->ftl.capture_request);
 }
 
 void foreign_toplevel_finish(BiomeServer *server) {

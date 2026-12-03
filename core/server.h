@@ -98,6 +98,10 @@ struct BiomeForeignToplevels {
     BiomeServer *server = nullptr;
     wlr_foreign_toplevel_manager_v1 *manager = nullptr;
     wlr_ext_foreign_toplevel_list_v1 *ext_list = nullptr;
+    wlr_screencopy_manager_v1 *screencopy_manager = nullptr;
+    wlr_ext_image_copy_capture_manager_v1 *capture_manager = nullptr;
+    wlr_ext_output_image_capture_source_manager_v1 *output_capture_source_manager = nullptr;
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *toplevel_capture_source_manager = nullptr;
     wl_listener capture_request = {};
 };
 
@@ -302,6 +306,11 @@ struct BiomeExtWorkspace {
     std::vector<wlr_ext_workspace_handle_v1 *> handles;
 };
 
+// core/security.cpp: security-context-v1 and privileged global filtering.
+struct BiomeSecurity {
+    wlr_security_context_manager_v1 *manager = nullptr;
+};
+
 #define BIOME_LISTENER_STRUCT(T) \
     static_assert(std::is_standard_layout_v<T>, #T " holds listeners, so must be standard-layout")
 BIOME_LISTENER_STRUCT(BiomeXdgShell);
@@ -329,6 +338,8 @@ struct BiomeServer {
     wlr_renderer *renderer = nullptr;
     wlr_allocator *allocator = nullptr;
     wlr_linux_dmabuf_v1 *linux_dmabuf = nullptr; // null if the renderer can't import dmabufs
+    wlr_data_control_manager_v1 *wlr_data_control = nullptr;
+    wlr_ext_data_control_manager_v1 *ext_data_control = nullptr;
     wlr_scene *scene = nullptr;
     wlr_scene_output_layout *scene_layout = nullptr;
 
@@ -389,6 +400,7 @@ struct BiomeServer {
     BiomeActivation activation;
     BiomeIdle idle;
     BiomeExtWorkspace ext_workspace;
+    BiomeSecurity security;
     BiomeSwitcher switcher;
     struct BiomeKeys *keys = nullptr; // core/keybindings.cpp
     struct BiomeWindowMenu *window_menu = nullptr; // desktop/window_menu.cpp
