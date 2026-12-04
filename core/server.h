@@ -8,6 +8,7 @@
 
 #include "core/output_config.h"
 #include "core/fade_config.h"
+#include "core/touchpad_config.h"
 #include "wlroots.hpp"
 
 #include <cstddef>
@@ -195,6 +196,8 @@ struct BiomeInput {
     wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit = nullptr;
     wl_listener new_shortcuts_inhibitor = {};
     wl_list keyboards = {};
+    wl_list pointers = {}; // BiomePointerDevice (physical pointers, for live touchpad reload)
+    TouchpadConfig touchpad_config;
 };
 
 // core/touch.cpp. A point lands natively on a surface that binds wl_touch;

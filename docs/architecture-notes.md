@@ -588,6 +588,28 @@ keyed by device name and matched by EDID serial, or connector + make/model
 without one. Chosen over a Forest settings control to keep touch mapping out of
 the Forest/Biome interface.
 
+## Touchpad configuration (`core/touchpad_config.{h,cpp}`, `core/input.cpp`)
+
+Physical pointer devices are tracked in `BiomeInput::pointers` and configured
+through libinput when `wlr_input_device_is_libinput()` is true and
+`libinput_device_config_tap_get_finger_count(dev) > 0` (touchpads only; mice
+and virtual pointers are left untouched).
+
+- **Defaults:** tap-to-click (`tap=true`, `tap_button_map=lrm`), tap-and-drag
+  (`tap_and_drag=true`, `tap_drag_lock=disabled`), clickfinger
+  (`click_method=clickfinger`, 1/2/3-finger click = L/R/M following
+  `tap_button_map`), two-finger natural scrolling (`scroll_method=two_finger`,
+  `natural_scroll=true`), disable-while-typing (`disable_while_typing=true`),
+  `middle_emulation=false`, `left_handed=false`, `accel_speed=0.0`,
+  `accel_profile=adaptive`, `send_events=enabled`.
+- **Capability checks:** each setting checks device support bitmasks /
+  availability (`click_get_methods`, `scroll_get_methods`, `dwt_is_available`,
+  etc.) before applying, so dedicated-button or single-touch hardware falls back
+  quietly without spurious errors.
+- **Live reload:** `[Touchpad]` in `~/.config/Biome/Biome.conf` (and system
+  drop-ins at startup) is reloaded live via `theme_watcher.cpp`'s existing
+  `Biome.conf` `PathWatcher` calling `input_reload_touchpad_config()`.
+
 ## Pointer constraints (`core/pointer_constraints.cpp`)
 
 A lock/confine is active only while its surface's root has keyboard focus

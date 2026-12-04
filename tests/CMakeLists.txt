@@ -17,6 +17,15 @@ target_include_directories(output_config_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(output_config_test PRIVATE PkgConfig::WAYLAND_SERVER Qt6::Core)
 add_test(NAME output_config COMMAND output_config_test)
 
+add_executable(touchpad_config_test
+    touchpad_config_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/config.cpp
+    ${CMAKE_SOURCE_DIR}/core/touchpad_config.cpp
+)
+target_include_directories(touchpad_config_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(touchpad_config_test PRIVATE Qt6::Core)
+add_test(NAME touchpad_config COMMAND touchpad_config_test)
+
 add_executable(trigger_test
     trigger_test.cpp
     ${CMAKE_SOURCE_DIR}/core/trigger.cpp

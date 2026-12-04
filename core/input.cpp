@@ -5,10 +5,15 @@
 #include "core/cursor.h"
 #include "core/keybindings.h"
 #include "core/touch.h"
+#include "core/touchpad_config.h"
 #include "desktop/idle.h"
 #include "desktop/switcher.h"
 #include "desktop/window_menu.h"
 #include "desktop/xdg_activation.h"
+
+extern "C" {
+#include <wlr/backend/libinput.h> // no C++ linkage guards of its own
+}
 
 #include <xkbcommon/xkbcommon.h>
 
@@ -26,6 +31,8 @@ static void seat_start_drag(wl_listener *listener, void *data);
 void input_init(BiomeServer *server) {
     server->input.server = server;
     wl_list_init(&server->input.keyboards);
+    wl_list_init(&server->input.pointers);
+    server->input.touchpad_config = load_touchpad_config();
     server->input.new_input.notify = server_new_input;
     wl_signal_add(&server->backend->events.new_input, &server->input.new_input);
     server->seat = wlr_seat_create(server->display, "seat0");
@@ -256,8 +263,190 @@ static void server_new_keyboard(BiomeServer *server, wlr_input_device *device) {
     attach_keyboard(server, wlr_keyboard_from_input_device(device), false);
 }
 
+struct BiomePointerDevice {
+    wl_list link = {};
+    wlr_input_device *device = nullptr;
+    wl_listener destroy = {};
+};
+
+static void log_libinput_status(const char *dev_name, const char *setting, libinput_config_status status) {
+    if (status != LIBINPUT_CONFIG_STATUS_SUCCESS) {
+        wlr_log(WLR_ERROR, "Touchpad '%s': %s failed (%s)",
+            dev_name ? dev_name : "unknown", setting, libinput_config_status_to_str(status));
+    }
+}
+
+static void apply_touchpad_config(wlr_input_device *device, const TouchpadConfig &cfg) {
+    if (!wlr_input_device_is_libinput(device)) {
+        return;
+    }
+    libinput_device *dev = wlr_libinput_get_device_handle(device);
+    if (dev == nullptr || libinput_device_config_tap_get_finger_count(dev) <= 0) {
+        return;
+    }
+
+    const char *name = device->name;
+
+    const libinput_config_tap_state tap =
+        cfg.tap ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED;
+    if (libinput_device_config_tap_get_enabled(dev) != tap) {
+        log_libinput_status(name, "tap", libinput_device_config_tap_set_enabled(dev, tap));
+    }
+
+    const libinput_config_tap_button_map tap_map =
+        cfg.tap_button_map == TouchpadConfig::TapButtonMap::Lmr
+            ? LIBINPUT_CONFIG_TAP_MAP_LMR
+            : LIBINPUT_CONFIG_TAP_MAP_LRM;
+    if (libinput_device_config_tap_get_button_map(dev) != tap_map) {
+        log_libinput_status(name, "tap_button_map", libinput_device_config_tap_set_button_map(dev, tap_map));
+    }
+
+    const libinput_config_drag_state drag =
+        cfg.tap_and_drag ? LIBINPUT_CONFIG_DRAG_ENABLED : LIBINPUT_CONFIG_DRAG_DISABLED;
+    if (libinput_device_config_tap_get_drag_enabled(dev) != drag) {
+        log_libinput_status(name, "tap_and_drag", libinput_device_config_tap_set_drag_enabled(dev, drag));
+    }
+
+    libinput_config_drag_lock_state drag_lock = LIBINPUT_CONFIG_DRAG_LOCK_DISABLED;
+    if (cfg.tap_drag_lock == TouchpadConfig::DragLock::Timeout) {
+        drag_lock = LIBINPUT_CONFIG_DRAG_LOCK_ENABLED_TIMEOUT;
+    } else if (cfg.tap_drag_lock == TouchpadConfig::DragLock::Sticky) {
+        drag_lock = LIBINPUT_CONFIG_DRAG_LOCK_ENABLED_STICKY;
+    }
+    if (libinput_device_config_tap_get_drag_lock_enabled(dev) != drag_lock) {
+        log_libinput_status(name, "tap_drag_lock", libinput_device_config_tap_set_drag_lock_enabled(dev, drag_lock));
+    }
+
+    const uint32_t click_methods = libinput_device_config_click_get_methods(dev);
+    if (click_methods != 0) {
+        libinput_config_click_method method = LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER;
+        if (cfg.click_method == TouchpadConfig::ClickMethod::ButtonAreas) {
+            method = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
+        } else if (cfg.click_method == TouchpadConfig::ClickMethod::None) {
+            method = LIBINPUT_CONFIG_CLICK_METHOD_NONE;
+        }
+        if ((method == LIBINPUT_CONFIG_CLICK_METHOD_NONE || (click_methods & method) != 0) &&
+                libinput_device_config_click_get_method(dev) != method) {
+            log_libinput_status(name, "click_method", libinput_device_config_click_set_method(dev, method));
+        }
+        if ((click_methods & LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER) != 0) {
+            const libinput_config_clickfinger_button_map cf_map =
+                cfg.tap_button_map == TouchpadConfig::TapButtonMap::Lmr
+                    ? LIBINPUT_CONFIG_CLICKFINGER_MAP_LMR
+                    : LIBINPUT_CONFIG_CLICKFINGER_MAP_LRM;
+            if (libinput_device_config_click_get_clickfinger_button_map(dev) != cf_map) {
+                log_libinput_status(name, "clickfinger_button_map",
+                    libinput_device_config_click_set_clickfinger_button_map(dev, cf_map));
+            }
+        }
+    }
+
+    const uint32_t scroll_methods = libinput_device_config_scroll_get_methods(dev);
+    if (scroll_methods != 0) {
+        libinput_config_scroll_method method = LIBINPUT_CONFIG_SCROLL_2FG;
+        if (cfg.scroll_method == TouchpadConfig::ScrollMethod::Edge) {
+            method = LIBINPUT_CONFIG_SCROLL_EDGE;
+        } else if (cfg.scroll_method == TouchpadConfig::ScrollMethod::None) {
+            method = LIBINPUT_CONFIG_SCROLL_NO_SCROLL;
+        }
+        if ((method == LIBINPUT_CONFIG_SCROLL_NO_SCROLL || (scroll_methods & method) != 0) &&
+                libinput_device_config_scroll_get_method(dev) != method) {
+            log_libinput_status(name, "scroll_method", libinput_device_config_scroll_set_method(dev, method));
+        }
+    }
+    if (libinput_device_config_scroll_has_natural_scroll(dev)) {
+        const int natural = cfg.natural_scroll ? 1 : 0;
+        if (libinput_device_config_scroll_get_natural_scroll_enabled(dev) != natural) {
+            log_libinput_status(name, "natural_scroll",
+                libinput_device_config_scroll_set_natural_scroll_enabled(dev, natural));
+        }
+    }
+
+    if (libinput_device_config_dwt_is_available(dev)) {
+        const libinput_config_dwt_state dwt =
+            cfg.disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED;
+        if (libinput_device_config_dwt_get_enabled(dev) != dwt) {
+            log_libinput_status(name, "disable_while_typing", libinput_device_config_dwt_set_enabled(dev, dwt));
+        }
+    }
+    if (libinput_device_config_middle_emulation_is_available(dev)) {
+        const libinput_config_middle_emulation_state mid = cfg.middle_emulation
+            ? LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED
+            : LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED;
+        if (libinput_device_config_middle_emulation_get_enabled(dev) != mid) {
+            log_libinput_status(name, "middle_emulation",
+                libinput_device_config_middle_emulation_set_enabled(dev, mid));
+        }
+    }
+    if (libinput_device_config_left_handed_is_available(dev)) {
+        const int left = cfg.left_handed ? 1 : 0;
+        if (libinput_device_config_left_handed_get(dev) != left) {
+            log_libinput_status(name, "left_handed", libinput_device_config_left_handed_set(dev, left));
+        }
+    }
+
+    if (libinput_device_config_accel_is_available(dev)) {
+        if (libinput_device_config_accel_get_speed(dev) != cfg.accel_speed) {
+            log_libinput_status(name, "accel_speed",
+                libinput_device_config_accel_set_speed(dev, cfg.accel_speed));
+        }
+        const uint32_t profiles = libinput_device_config_accel_get_profiles(dev);
+        const libinput_config_accel_profile profile =
+            cfg.accel_profile == TouchpadConfig::AccelProfile::Flat
+                ? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+                : LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+        if ((profiles & profile) != 0 && libinput_device_config_accel_get_profile(dev) != profile) {
+            log_libinput_status(name, "accel_profile",
+                libinput_device_config_accel_set_profile(dev, profile));
+        }
+    }
+
+    const uint32_t send_modes = libinput_device_config_send_events_get_modes(dev);
+    if (send_modes != 0) {
+        uint32_t mode = LIBINPUT_CONFIG_SEND_EVENTS_ENABLED;
+        if (cfg.send_events == TouchpadConfig::SendEvents::Disabled) {
+            mode = LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
+        } else if (cfg.send_events == TouchpadConfig::SendEvents::DisabledOnExternalMouse) {
+            mode = LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE;
+        }
+        if ((mode == LIBINPUT_CONFIG_SEND_EVENTS_ENABLED || (send_modes & mode) != 0) &&
+                libinput_device_config_send_events_get_mode(dev) != mode) {
+            log_libinput_status(name, "send_events",
+                libinput_device_config_send_events_set_mode(dev, mode));
+        }
+    }
+
+    wlr_log(WLR_DEBUG, "Applied touchpad config to '%s'", name ? name : "unknown");
+}
+
+static void pointer_handle_destroy(wl_listener *listener, void *data) {
+    (void)data;
+    BiomePointerDevice *ptr = wl_container_of(listener, ptr, destroy);
+    wl_list_remove(&ptr->destroy.link);
+    wl_list_remove(&ptr->link);
+    free(ptr);
+}
+
 static void server_new_pointer(BiomeServer *server, wlr_input_device *device) {
     wlr_cursor_attach_input_device(server->cursor, device);
+    auto *ptr = static_cast<BiomePointerDevice *>(calloc(1, sizeof(BiomePointerDevice)));
+    ptr->device = device;
+    ptr->destroy.notify = pointer_handle_destroy;
+    wl_signal_add(&device->events.destroy, &ptr->destroy);
+    wl_list_insert(&server->input.pointers, &ptr->link);
+    apply_touchpad_config(device, server->input.touchpad_config);
+}
+
+void input_reload_touchpad_config(BiomeServer *server, const BiomeConfig &config) {
+    const TouchpadConfig fresh = parse_touchpad_config(config);
+    if (fresh == server->input.touchpad_config) {
+        return;
+    }
+    server->input.touchpad_config = fresh;
+    BiomePointerDevice *ptr;
+    wl_list_for_each(ptr, &server->input.pointers, link) {
+        apply_touchpad_config(ptr->device, fresh);
+    }
 }
 
 static void server_new_virtual_keyboard(wl_listener *listener, void *data) {

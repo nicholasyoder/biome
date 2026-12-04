@@ -7,6 +7,8 @@ pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 # output_color.cpp sets a DRM connector property directly.
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
+# input.cpp configures touchpad libinput device settings directly.
+pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
 
 add_executable(biome
     main.cpp
@@ -37,6 +39,8 @@ add_executable(biome
     output_config.cpp
     fade_config.h
     fade_config.cpp
+    touchpad_config.h
+    touchpad_config.cpp
     input.h
     input.cpp
     keybindings.h
@@ -84,6 +88,7 @@ target_link_libraries(biome PRIVATE
     PkgConfig::GLIB
     PkgConfig::PIXMAN
     PkgConfig::LIBDRM
+    PkgConfig::LIBINPUT
     Qt6::Core
     Qt6::DBus
 )
