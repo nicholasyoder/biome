@@ -16,6 +16,9 @@ void cursor_finish(BiomeServer *server);
 // Sets a named cursor and remembers it so cursor_reload_theme can re-apply it.
 void cursor_set_xcursor(BiomeServer *server, const char *name);
 
+// Re-applies the active named xcursor (e.g. after a renderer reset clears output cursor textures).
+void cursor_reapply_xcursor(BiomeServer *server);
+
 // Destroys and recreates server->cursor_mgr from the given theme/size (a
 // NULL theme falls back to the literal name "default", resolved via
 // ~/.icons/default/index.theme's Inherits= line - see wlroots'

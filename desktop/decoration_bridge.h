@@ -29,6 +29,9 @@ void destroy_toplevel_decoration(BiomeToplevel *toplevel);
 // titlebar-only change re-renders only the top strip.
 void render_toplevel_decoration(BiomeToplevel *toplevel);
 
+// Re-uploads every placed toplevel's decoration strips (e.g. after a renderer reset).
+void rerender_all_decorations(BiomeServer *server);
+
 // Applies theme `name` from `dir` (empty = built-in) to the running compositor:
 // restyles, then re-lays-out and re-renders every toplevel's frame, keeping
 // each window's content in place and re-fitting maximized/fullscreen ones.

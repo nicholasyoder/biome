@@ -13,7 +13,9 @@
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/util/log.h>
 
 #define MAX_OUTPUTS 8
 
@@ -29,6 +31,14 @@ struct tracked {
 };
 static struct tracked outputs[MAX_OUTPUTS];
 static struct wl_listener new_output;
+static struct wlr_renderer *current_renderer;
+static struct wl_listener renderer_destroy;
+
+static void handle_renderer_destroy(struct wl_listener *l, void *data) {
+    (void)data;
+    wl_list_remove(&l->link);
+    current_renderer = NULL;
+}
 
 static void output_destroyed(struct wl_listener *l, void *data) {
     (void)data;
@@ -90,8 +100,36 @@ static int on_timer(void *data) {
             wlr_output_destroy(outputs[i].output);
         }
     }
+    if (consume("spam-gl-lost")) {
+        for (int i = 0; i < 50; i++) {
+            _wlr_log(WLR_ERROR, "[GLES2] GL_CONTEXT_LOST in glDrawArrays()");
+        }
+        fprintf(stderr, "SHIM: spammed gl lost\n");
+    }
+    if (current_renderer && consume("renderer-lost")) {
+        fprintf(stderr, "SHIM: emitted renderer lost\n");
+        wl_signal_emit_mutable(&current_renderer->events.lost, NULL);
+    }
     wl_event_source_timer_update(timer, 50);
     return 0;
+}
+
+struct wlr_renderer *wlr_renderer_autocreate(struct wlr_backend *backend) {
+    struct wlr_renderer *(*real)(struct wlr_backend *) = dlsym(RTLD_NEXT, "wlr_renderer_autocreate");
+    if (dir && consume("fail-next-renderer")) {
+        fprintf(stderr, "SHIM: failing wlr_renderer_autocreate\n");
+        return NULL;
+    }
+    struct wlr_renderer *r = real(backend);
+    if (r) {
+        if (current_renderer) {
+            wl_list_remove(&renderer_destroy.link);
+        }
+        current_renderer = r;
+        renderer_destroy.notify = handle_renderer_destroy;
+        wl_signal_add(&r->events.destroy, &renderer_destroy);
+    }
+    return r;
 }
 
 struct wl_display *wl_display_create(void) {

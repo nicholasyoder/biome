@@ -9,6 +9,7 @@
 
 #include "core/cursor.h"
 #include "core/input.h"
+#include "core/log.h"
 #include "core/touch.h"
 #include "core/keybindings.h"
 #include "core/output.h"
@@ -16,6 +17,7 @@
 #include "core/output_power.h"
 #include "core/pointer_constraints.h"
 #include "core/qt_glib_bridge.h"
+#include "core/renderer.h"
 #include "core/security.h"
 #include "core/server.h"
 #include "desktop/decoration_bridge.h"
@@ -102,8 +104,10 @@ void teardown(BiomeServer &server) {
     wlr_scene_node_destroy(&server.scene->tree.node);
     touch_finish(&server);
     cursor_finish(&server);
+    renderer_recovery_finish(&server);
     wlr_allocator_destroy(server.allocator);
     wlr_renderer_destroy(server.renderer);
+    biome_log_flush_suppressed();
     gamma_finish(&server);
     output_power_finish(&server);
     idle_finish(&server);
@@ -126,11 +130,11 @@ void teardown(BiomeServer &server) {
 
 int main(int argc, char *argv[]) {
 #ifdef BIOME_DEV_BUILD
-    wlr_log_init(WLR_DEBUG, nullptr);
+    biome_log_init(WLR_DEBUG);
 #else
     // BIOME_DEBUG=1 for bug reports.
     const char *debug_env = getenv("BIOME_DEBUG");
-    wlr_log_init(debug_env && strcmp(debug_env, "1") == 0 ? WLR_DEBUG : WLR_INFO, nullptr);
+    biome_log_init(debug_env && strcmp(debug_env, "1") == 0 ? WLR_DEBUG : WLR_INFO);
 #endif
     char *startup_cmd = nullptr;
 
@@ -216,7 +220,8 @@ int main(int argc, char *argv[]) {
     // seat_request_set_selection/seat_request_start_drag in
     // core/input.cpp). primary_selection_manager: select-to-copy /
     // middle-click-paste (see seat_request_set_primary_selection).
-    wlr_compositor *compositor = wlr_compositor_create(server.display, 5, server.renderer);
+    server.compositor = wlr_compositor_create(server.display, 5, server.renderer);
+    renderer_recovery_init(&server);
     wlr_subcompositor_create(server.display);
     wlr_data_device_manager_create(server.display);
     wlr_primary_selection_v1_device_manager_create(server.display);
@@ -266,7 +271,7 @@ int main(int argc, char *argv[]) {
     idle_init(&server);
     output_power_init(&server);
     gamma_init(&server);
-    xwayland_init(&server, compositor);
+    xwayland_init(&server, server.compositor);
     global_shortcuts_portal_init(&server);
     workspace_bridge_init(&server);
     cursor_theme_watcher_init(&server);

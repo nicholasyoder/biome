@@ -98,6 +98,12 @@ void cursor_set_xcursor(BiomeServer *server, const char *name) {
     wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, name);
 }
 
+void cursor_reapply_xcursor(BiomeServer *server) {
+    if (server->pointer.xcursor_name[0] != '\0' && server->cursor_mgr != nullptr) {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, server->pointer.xcursor_name);
+    }
+}
+
 void cursor_reload_theme(BiomeServer *server, const char *theme, uint32_t size) {
     wlr_xcursor_manager *new_mgr = wlr_xcursor_manager_create(theme, size);
     wlr_xcursor_manager_load(new_mgr, 1);
