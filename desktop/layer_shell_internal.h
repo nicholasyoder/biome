@@ -61,6 +61,8 @@ struct BiomeScanoutFade {
     // The desktop behind it, captured at map and again when fade-out starts
     // (forest-startup's cover maps before the desktop exists).
     wlr_texture *snapshot_texture = nullptr;
+    wlr_drm_syncobj_timeline *snapshot_wait_timeline = nullptr;
+    uint64_t snapshot_wait_point = 0;
     // The client's content frozen when fade-out starts (its surface goes
     // right after unmap). Null during fade-in.
     wlr_texture *frozen_client_texture = nullptr;

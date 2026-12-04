@@ -22,6 +22,22 @@ calls them in reverse init order, except that the backend goes first (its
 on any listener left on a destroyed object, so a new listener needs its removal
 in that module's `X_finish()`. `tests/integration/` covers teardown headless.
 
+## Explicit sync (`core/main.cpp`, `desktop/layer_shell_fade.cpp`)
+
+`wlr_linux_drm_syncobj_manager_v1` is created when the renderer exposes a DRM
+FD and both `renderer->features.timeline` and `backend->features.timeline` are
+true (left unadvertised on pixman or backends without timeline sync).
+
+- `wlr_scene` and `wlr_cursor` wire acquire/release timelines end to end;
+  `layer_shell_fade.cpp` forwards `state.wait_timeline` from its background
+  snapshot capture and `acquire_timeline` for live fading surfaces so
+  off-scene render passes stay synchronized under renderers that skip implicit
+  sync.
+- wlroots dups `drm_fd` internally and frees the manager on `wl_display`
+  destroy, so it survives GPU reset recovery (`core/renderer.cpp`) and tears
+  down after `wl_display_destroy_clients()`.
+- Unprivileged global: exposed to sandboxed clients and Xwayland.
+
 ## GPU reset recovery & log rate-limiting (`core/renderer.cpp`, `core/log.cpp`)
 
 `renderer_recovery_init()` listens on `renderer->events.lost` and defers

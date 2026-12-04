@@ -18,7 +18,9 @@
 //   globals [nondumpable-before|nondumpable-after]  list advertised Wayland globals
 //   sec-ctx <sock-path>   mint a security-context-v1 listener socket and hold it open
 //   bind-guess <name>     attempt to bind ext_session_lock_manager_v1 by guessed global name
+//   explicit-sync <drm-node> [hold]  exercise linux-drm-syncobj-v1 acquire/release timelines
 #define _GNU_SOURCE
+#include <drm/drm.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -27,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -41,6 +44,7 @@
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
+#include "linux-drm-syncobj-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "security-context-v1-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
@@ -63,6 +67,8 @@ static struct wl_seat *seat;
 static struct ext_workspace_manager_v1 *workspace_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct wp_presentation *presentation;
+static struct wp_linux_drm_syncobj_manager_v1 *syncobj_manager;
+static uint32_t syncobj_version;
 static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
 static struct ext_data_control_manager_v1 *ext_dc_manager;
@@ -422,6 +428,9 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         presentation_version = v;
         presentation = wl_registry_bind(r, name, &wp_presentation_interface, v < 2 ? v : 2);
         wp_presentation_add_listener(presentation, &presentation_listener, NULL);
+    } else if (!strcmp(iface, wp_linux_drm_syncobj_manager_v1_interface.name)) {
+        syncobj_version = v;
+        syncobj_manager = wl_registry_bind(r, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
     } else if (!strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name)) {
         vk_manager = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
     } else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
@@ -622,6 +631,153 @@ static int run_presentation(void) {
     while (pres_done < 2) {
         if (wl_display_dispatch(display) < 0) return 1;
     }
+    return 0;
+}
+
+static int sync_frame_done;
+static void sync_cb_done(void *d, struct wl_callback *cb, uint32_t t) {
+    (void)d; (void)t;
+    wl_callback_destroy(cb);
+    sync_frame_done = 1;
+}
+static const struct wl_callback_listener sync_cb_listener = {sync_cb_done};
+
+static int syncobj_create_and_export(int drm_fd, uint32_t *handle_out) {
+    struct drm_syncobj_create cr = {0};
+    if (ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_CREATE, &cr) != 0) {
+        perror("DRM_IOCTL_SYNCOBJ_CREATE");
+        return -1;
+    }
+    struct drm_syncobj_handle ex = {.handle = cr.handle, .fd = -1};
+    if (ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &ex) != 0 || ex.fd < 0) {
+        perror("DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD");
+        return -1;
+    }
+    *handle_out = cr.handle;
+    return ex.fd;
+}
+
+static int syncobj_timeline_signal(int drm_fd, uint32_t handle, uint64_t point) {
+    struct drm_syncobj_timeline_array sig = {
+        .handles = (uint64_t)(uintptr_t)&handle,
+        .points = (uint64_t)(uintptr_t)&point,
+        .count_handles = 1,
+    };
+    return ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &sig);
+}
+
+static int syncobj_timeline_wait(int drm_fd, uint32_t handle, uint64_t point, int64_t timeout_ms) {
+    int64_t abs_ns = 0;
+    if (timeout_ms > 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        abs_ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec + timeout_ms * 1000000LL;
+    }
+    struct drm_syncobj_timeline_wait w = {
+        .handles = (uint64_t)(uintptr_t)&handle,
+        .points = (uint64_t)(uintptr_t)&point,
+        .timeout_nsec = abs_ns,
+        .count_handles = 1,
+        .flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,
+    };
+    return ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT, &w);
+}
+
+static int run_explicit_sync(const char *drm_node, int hold) {
+    if (!syncobj_manager) {
+        fprintf(stderr, "wp_linux_drm_syncobj_manager_v1 global missing\n");
+        return 1;
+    }
+    say("syncobj version=%u", syncobj_version);
+
+    int drm_fd = open(drm_node, O_RDWR | O_CLOEXEC);
+    if (drm_fd < 0) {
+        perror("open drm_node");
+        return 1;
+    }
+    uint32_t acq_handle = 0, rel_handle = 0;
+    int acq_fd = syncobj_create_and_export(drm_fd, &acq_handle);
+    int rel_fd = syncobj_create_and_export(drm_fd, &rel_handle);
+    if (acq_fd < 0 || rel_fd < 0) {
+        if (acq_fd >= 0) close(acq_fd);
+        if (rel_fd >= 0) close(rel_fd);
+        close(drm_fd);
+        return 1;
+    }
+    struct wp_linux_drm_syncobj_timeline_v1 *acq_tl =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobj_manager, acq_fd);
+    struct wp_linux_drm_syncobj_timeline_v1 *rel_tl =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobj_manager, rel_fd);
+    close(acq_fd);
+    close(rel_fd);
+
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    struct wp_linux_drm_syncobj_surface_v1 *sync_surf =
+        wp_linux_drm_syncobj_manager_v1_get_surface(syncobj_manager, s);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    wait_configure(s);
+
+    // Commit 1: unsignaled acquire point 1 (wait-before-signal).
+    struct wl_buffer *buf1 = make_buffer(200, 150, 0xff40a040);
+    sync_frame_done = 0;
+    struct wl_callback *cb1 = wl_surface_frame(s);
+    wl_callback_add_listener(cb1, &sync_cb_listener, NULL);
+    wl_surface_attach(s, buf1, 0, 0);
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync_surf, acq_tl, 0, 1);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(sync_surf, rel_tl, 0, 1);
+    wl_surface_commit(s);
+    if (wl_display_roundtrip(display) < 0) {
+        fprintf(stderr, "commit 1 roundtrip failed\n");
+        return 1;
+    }
+    if (syncobj_timeline_wait(drm_fd, rel_handle, 1, 0) == 0) {
+        fprintf(stderr, "release point 1 signaled prematurely\n");
+        return 1;
+    }
+
+    // Materialize/signal acquire point 1 so Biome unlocks and presents commit 1.
+    if (syncobj_timeline_signal(drm_fd, acq_handle, 1) != 0) {
+        perror("signal acq 1");
+        return 1;
+    }
+    while (!sync_frame_done) {
+        if (wl_display_dispatch(display) < 0) return 1;
+    }
+    say("commit1 presented");
+
+    // Commit 2: pre-signaled acquire point 2 replaces buf1 and must signal release point 1.
+    if (syncobj_timeline_signal(drm_fd, acq_handle, 2) != 0) {
+        perror("signal acq 2");
+        return 1;
+    }
+    struct wl_buffer *buf2 = make_buffer(200, 150, 0xff4040a0);
+    sync_frame_done = 0;
+    struct wl_callback *cb2 = wl_surface_frame(s);
+    wl_callback_add_listener(cb2, &sync_cb_listener, NULL);
+    wl_surface_attach(s, buf2, 0, 0);
+    wl_surface_damage(s, 0, 0, 200, 150);
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync_surf, acq_tl, 0, 2);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(sync_surf, rel_tl, 0, 2);
+    wl_surface_commit(s);
+    while (!sync_frame_done) {
+        if (wl_display_dispatch(display) < 0) return 1;
+    }
+    if (syncobj_timeline_wait(drm_fd, rel_handle, 1, 2000) != 0) {
+        perror("wait rel 1");
+        return 1;
+    }
+    say("release1 signaled");
+
+    if (hold) {
+        say("holding");
+        while (wl_display_dispatch(display) != -1) {
+        }
+    }
+    close(drm_fd);
     return 0;
 }
 
@@ -1167,6 +1323,11 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "presentation")) {
         return run_presentation();
+    }
+    if (!strcmp(mode, "explicit-sync")) {
+        const char *drm_node = argc > 2 ? argv[2] : "/dev/dri/renderD128";
+        int hold = argc > 3 && !strcmp(argv[3], "hold");
+        return run_explicit_sync(drm_node, hold);
     }
     if (!strcmp(mode, "vkey")) {
         uint32_t code = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 30;

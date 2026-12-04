@@ -41,10 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Explicit sync (`linux-drm-syncobj-v1`).** Create
-  `wlr_linux_drm_syncobj_manager_v1` when renderer/backend expose timeline
-  sync; wlroots 0.20 `wlr_scene` already wires acquire/release timelines end
-  to end. Prerequisite for smooth Vulkan/NVIDIA gaming and frame pacing.
 - **Standard protocol quick wins.** Add
   `zwp_keyboard_shortcuts_inhibit_manager_v1` (VMs, RDP/VNC, shortcut
   recorders), bump `wl_compositor` from v5 to v6 (`preferred_buffer_scale` /
