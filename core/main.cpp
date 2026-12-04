@@ -229,7 +229,7 @@ int main(int argc, char *argv[]) {
     // seat_request_set_selection/seat_request_start_drag in
     // core/input.cpp). primary_selection_manager: select-to-copy /
     // middle-click-paste (see seat_request_set_primary_selection).
-    server.compositor = wlr_compositor_create(server.display, 5, server.renderer);
+    server.compositor = wlr_compositor_create(server.display, 6, server.renderer);
     renderer_recovery_init(&server);
     wlr_subcompositor_create(server.display);
     wlr_data_device_manager_create(server.display);
@@ -254,9 +254,14 @@ int main(int argc, char *argv[]) {
     wlr_viewporter_create(server.display);
     // Lets clients paint solid fills (dim overlays) without a full-size shm upload.
     wlr_single_pixel_buffer_manager_v1_create(server.display);
-    // Hint-only globals; wlr_scene applies alpha-modifier per surface itself.
+    // Hint-only globals; wlr_scene applies alpha-modifier and color-representation itself.
     wlr_content_type_manager_v1_create(server.display, 1);
     wlr_alpha_modifier_v1_create(server.display);
+    if (wlr_color_representation_manager_v1_create_with_renderer(
+            server.display, 1, server.renderer) == nullptr) {
+        wlr_log(WLR_ERROR, "failed to create color-representation-v1");
+        return 1;
+    }
     // wlr_scene emits output_sample per surface, driving presentation feedback automatically.
     wlr_presentation_create(server.display, server.backend, 2);
     server.output_events.tearing = wlr_tearing_control_manager_v1_create(server.display, 1);

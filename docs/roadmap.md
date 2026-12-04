@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Standard protocol quick wins.** Add
-  `zwp_keyboard_shortcuts_inhibit_manager_v1` (VMs, RDP/VNC, shortcut
-  recorders), bump `wl_compositor` from v5 to v6 (`preferred_buffer_scale` /
-  `preferred_buffer_transform`), enable `color-representation-v1` (accurate
-  YUV/alpha video semantics).
 - **Urgent on rejected activation tokens.** Intercept `xdg_activation_v1.activate`
   for unknown/expired tokens via `wl_display_add_protocol_logger()` and mark
   the target toplevel urgent without patching wlroots.

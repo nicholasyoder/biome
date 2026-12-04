@@ -5,6 +5,7 @@
 #include "desktop/layer_shell.h"
 #include "desktop/switcher.h"
 #include "desktop/toplevel.h"
+#include "desktop/window_menu.h"
 #include "desktop/workspace.h"
 
 #include <QStringList>
@@ -50,18 +51,39 @@ void keybindings_finish(BiomeServer *server) {
 
 namespace {
 
-// Suppresses non-VT shortcuts while locked or while a modal overlay surface
-// holds exclusive keyboard focus.
+bool shortcuts_inhibited(BiomeServer *server) {
+    if (server->input.shortcuts_inhibit == nullptr || server->seat == nullptr ||
+            server->switcher.active || window_menu_active(server)) {
+        return false;
+    }
+    wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+    if (focused == nullptr || !focused->mapped) {
+        return false;
+    }
+    wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+    wl_list_for_each(inhibitor, &server->input.shortcuts_inhibit->inhibitors, link) {
+        if (inhibitor->active && inhibitor->seat == server->seat &&
+                inhibitor->surface == focused) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Suppresses non-VT shortcuts while locked, behind an exclusive overlay, or
+// while the focused surface holds an active keyboard-shortcuts inhibitor.
 bool shortcuts_suppressed(BiomeServer *server) {
     if (server->session_locked) {
         return true;
     }
     wlr_surface *exclusive = layer_shell_exclusive_focus(server);
-    if (exclusive == nullptr) {
-        return false;
+    if (exclusive != nullptr) {
+        wlr_layer_surface_v1 *layer = wlr_layer_surface_v1_try_from_wlr_surface(exclusive);
+        if (layer != nullptr && layer->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+            return true;
+        }
     }
-    wlr_layer_surface_v1 *layer = wlr_layer_surface_v1_try_from_wlr_surface(exclusive);
-    return layer != nullptr && layer->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    return shortcuts_inhibited(server);
 }
 
 // Alt-Tab/Alt-Shift-Tab. Not a builtin_keybindings() entry: it spans a whole
