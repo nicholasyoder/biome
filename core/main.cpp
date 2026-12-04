@@ -16,6 +16,7 @@
 #include "core/output_power.h"
 #include "core/pointer_constraints.h"
 #include "core/qt_glib_bridge.h"
+#include "core/security.h"
 #include "core/server.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/ext_workspace.h"
@@ -117,6 +118,7 @@ void teardown(BiomeServer &server) {
     foreign_toplevel_finish(&server);
     layer_shell_finish(&server);
     session_lock_finish(&server);
+    security_finish(&server);
     wl_display_destroy(server.display);
 }
 
@@ -166,6 +168,7 @@ int main(int argc, char *argv[]) {
 
     BiomeServer server;
     server.display = wl_display_create();
+    security_init(&server);
     // Bridges Qt's GLib-backed dispatcher into wl_event_loop so Qt/QtDBus
     // dispatch fd-driven off Biome's own loop. Called this early so it's live
     // for the entire rest of startup.
@@ -219,8 +222,8 @@ int main(int argc, char *argv[]) {
     wlr_primary_selection_v1_device_manager_create(server.display);
     // Unfocused clipboard access for clipboard managers; keep legacy wlr global
     // alongside ext-data-control-v1. See architecture-notes.md "Data control".
-    wlr_data_control_manager_v1_create(server.display);
-    wlr_ext_data_control_manager_v1_create(server.display, 1);
+    server.wlr_data_control = wlr_data_control_manager_v1_create(server.display);
+    server.ext_data_control = wlr_ext_data_control_manager_v1_create(server.display, 1);
 
     // fractional_scale_manager + viewporter: without these, clients only see
     // the legacy integer wl_output.scale (wlroots advertises ceil() of the

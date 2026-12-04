@@ -12,6 +12,9 @@
 //   vptr [output] [hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
+//   globals [nondumpable-before|nondumpable-after]  list advertised Wayland globals
+//   sec-ctx <sock-path>   mint a security-context-v1 listener socket and hold it open
+//   bind-guess <name>     attempt to bind ext_session_lock_manager_v1 by guessed global name
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -20,6 +23,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -28,6 +34,7 @@
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
+#include "security-context-v1-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
@@ -51,6 +58,9 @@ static struct wp_presentation *presentation;
 static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
 static struct ext_data_control_manager_v1 *ext_dc_manager;
+static struct wp_security_context_manager_v1 *sec_ctx_manager;
+static int list_globals_mode;
+static int post_dumpable_saw_lock;
 static uint32_t ext_dc_version;
 static uint32_t wlr_dc_version;
 static struct zwlr_virtual_pointer_v1 *active_vptr;
@@ -330,6 +340,9 @@ static const struct wp_presentation_feedback_listener fb_listener = {fb_sync_out
 // ---- registry ----
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     (void)d;
+    if (list_globals_mode) {
+        say("global %u %s %u", name, iface, v);
+    }
     if (!strcmp(iface, wl_compositor_interface.name)) {
         compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
     } else if (!strcmp(iface, wl_shm_interface.name)) {
@@ -360,6 +373,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         ext_dc_manager = wl_registry_bind(r, name, &ext_data_control_manager_v1_interface, 1);
     } else if (!strcmp(iface, "zwlr_data_control_manager_v1")) {
         wlr_dc_version = v;
+    } else if (!strcmp(iface, wp_security_context_manager_v1_interface.name)) {
+        sec_ctx_manager = wl_registry_bind(r, name, &wp_security_context_manager_v1_interface, 1);
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -771,12 +786,79 @@ static int run_dc_set(const char *kind, const char *text) {
     return 0;
 }
 
+// ---- security-context-v1 ----
+static void post_dumpable_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
+    (void)d; (void)v;
+    if (!strcmp(iface, ext_session_lock_manager_v1_interface.name)) {
+        struct ext_session_lock_manager_v1 *m =
+            wl_registry_bind(r, name, &ext_session_lock_manager_v1_interface, 1);
+        ext_session_lock_manager_v1_destroy(m);
+        post_dumpable_saw_lock = 1;
+    }
+}
+static void post_dumpable_remove(void *d, struct wl_registry *r, uint32_t name) {
+    (void)d; (void)r; (void)name;
+}
+static const struct wl_registry_listener post_dumpable_listener = {post_dumpable_global, post_dumpable_remove};
+
+static int run_sec_ctx(const char *sock_path) {
+    if (!sec_ctx_manager) {
+        fprintf(stderr, "wp_security_context_manager_v1 global missing\n");
+        return 1;
+    }
+    int lfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (lfd < 0) return 2;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (strlen(sock_path) >= sizeof addr.sun_path) return 2;
+    strcpy(addr.sun_path, sock_path);
+    unlink(sock_path);
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(lfd, 8) != 0) {
+        perror("bind/listen");
+        close(lfd);
+        return 2;
+    }
+    int close_pipe[2];
+    if (pipe2(close_pipe, O_CLOEXEC) != 0) {
+        close(lfd);
+        return 2;
+    }
+    struct wp_security_context_v1 *ctx =
+        wp_security_context_manager_v1_create_listener(sec_ctx_manager, lfd, close_pipe[0]);
+    wp_security_context_v1_set_sandbox_engine(ctx, "org.flatpak");
+    wp_security_context_v1_set_app_id(ctx, "org.example.SandboxedTest");
+    wp_security_context_v1_set_instance_id(ctx, "test-1");
+    wp_security_context_v1_commit(ctx);
+    wp_security_context_v1_destroy(ctx);
+    close(lfd);
+    close(close_pipe[0]);
+    if (wl_display_roundtrip(display) < 0) {
+        close(close_pipe[1]);
+        return 1;
+    }
+    say("listening");
+    while (wl_display_dispatch(display) != -1) {
+    }
+    close(close_pipe[1]);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s win|panel|lock|power ...\n", argv[0]);
         return 2;
     }
     mode = argv[1];
+    if (!strcmp(mode, "globals")) {
+        list_globals_mode = 1;
+        if (argc > 2 && !strcmp(argv[2], "nondumpable-before")) {
+            if (prctl(PR_SET_DUMPABLE, 0) != 0) {
+                perror("prctl(PR_SET_DUMPABLE, 0)");
+                return 2;
+            }
+        }
+    }
     display = wl_display_connect(NULL);
     if (!display) {
         fprintf(stderr, "biome-test-client: no display\n");
@@ -786,6 +868,34 @@ int main(int argc, char **argv) {
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
     wl_display_roundtrip(display);
+
+    if (!strcmp(mode, "globals")) {
+        if (argc > 2 && !strcmp(argv[2], "nondumpable-after")) {
+            if (prctl(PR_SET_DUMPABLE, 0) != 0) {
+                perror("prctl(PR_SET_DUMPABLE, 0)");
+                return 2;
+            }
+            struct wl_registry *r2 = wl_display_get_registry(display);
+            wl_registry_add_listener(r2, &post_dumpable_listener, NULL);
+            if (wl_display_roundtrip(display) >= 0 && post_dumpable_saw_lock) {
+                say("post-dumpable-trusted");
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(mode, "sec-ctx")) {
+        return run_sec_ctx(argc > 2 ? argv[2] : "");
+    }
+    if (!strcmp(mode, "bind-guess")) {
+        uint32_t name = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 0;
+        (void)wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
+        if (wl_display_roundtrip(display) < 0) {
+            say("bind-rejected");
+            return 0;
+        }
+        say("bind-accepted");
+        return 1;
+    }
 
     if (!strcmp(mode, "workspaces")) {
         return run_workspaces(argc > 2 ? argv[2] : "0");

@@ -1,6 +1,9 @@
 Changelog
 ============
 
+* Unreleased
+  - Add `security-context-v1` and privileged Wayland global filtering so sandboxed apps (Flatpak, Snap) and Xwayland cannot access screen capture, clipboard snooping, synthetic input, or shell-control protocols
+
 * Release 0.5.0 - 2026-12-02
   - Add `ext-data-control-v1` for clipboard managers while keeping `wlr-data-control-unstable-v1` for legacy clients
   - Add virtual input (`virtual-keyboard-unstable-v1` and `wlr-virtual-pointer-unstable-v1`) for on-screen keyboards, remote-desktop input injection, and accessibility/automation tools
