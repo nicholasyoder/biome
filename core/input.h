@@ -9,8 +9,13 @@
 
 #include "core/server.h"
 
+class BiomeConfig;
+
 void input_init(BiomeServer *server);
 void input_finish(BiomeServer *server);
 
 // Re-advertises keyboard/touch after a device comes or goes.
 void input_update_seat_capabilities(BiomeServer *server);
+
+// Re-parses [Touchpad] from `config` and reapplies to connected touchpads if changed.
+void input_reload_touchpad_config(BiomeServer *server, const BiomeConfig &config);
