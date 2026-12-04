@@ -41,6 +41,11 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
+- **GPU reset recovery (`renderer->events.lost`).** A VRAM-exhaustion ring
+  reset (local LLM, 2026-12-03) left Biome rendering into a dead GLES2 context
+  and the session frozen. On `lost`, recreate the renderer and allocator,
+  re-init outputs and the scene renderer, then destroy the old ones, as sway
+  does. Rate-limit `GL_CONTEXT_LOST` logging (62 MB `biome.log` in minutes).
 - **Lock, overlay & untrusted-input hardening** ([detail](security-hardening.md#lock-and-input-hardening)).
   Reject `request_start_drag` while locked; reject new per-toplevel capture
   requests and revoke active capture sources on lock; suppress non-VT global
@@ -55,7 +60,7 @@ session logs or design discussion.
   `zwp_keyboard_shortcuts_inhibit_manager_v1` (VMs, RDP/VNC, shortcut
   recorders), bump `wl_compositor` from v5 to v6 (`preferred_buffer_scale` /
   `preferred_buffer_transform`), enable `color-representation-v1` (accurate
-  YUV/alpha video semantics), and handle `renderer->events.lost` cleanly.
+  YUV/alpha video semantics).
 - **Urgent on rejected activation tokens.** Intercept `xdg_activation_v1.activate`
   for unknown/expired tokens via `wl_display_add_protocol_logger()` and mark
   the target toplevel urgent without patching wlroots.
