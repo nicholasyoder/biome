@@ -72,10 +72,10 @@ static wlr_scene *create_capture_scene(BiomeServer *server, BiomeToplevel *tople
 }
 
 static void handle_capture_request(wl_listener *listener, void *data) {
-    (void)listener;
+    BiomeServer *server = biome_server_from(listener, BiomeForeignToplevels, capture_request);
     auto *request = static_cast<wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *>(data);
     auto *wrapper = static_cast<BiomeForeignToplevel *>(request->toplevel_handle->data);
-    if (wrapper == nullptr || wrapper->capture_scene == nullptr) {
+    if (server->session_locked || wrapper == nullptr || wrapper->capture_scene == nullptr) {
         wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr); // inert resource
         return;
     }
@@ -161,6 +161,10 @@ void foreign_toplevel_create(BiomeToplevel *toplevel) {
 }
 
 void foreign_toplevel_set_capture_blank(BiomeServer *server, bool blank) {
+    if (blank) {
+        // Revoke active sources so clients cannot hold a live handle across a lock cycle.
+        foreign_toplevel_reset_capture_sources(server);
+    }
     BiomeToplevel *toplevel;
     wl_list_for_each(toplevel, &server->toplevels, link) {
         if (toplevel->foreign_toplevel != nullptr && toplevel->foreign_toplevel->capture_scene != nullptr) {

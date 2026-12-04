@@ -2,11 +2,13 @@
 
 #include "app_icon.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QImageReader>
 #include <QPixmap>
 #include <QPixmapCache>
 #include <QSet>
@@ -15,7 +17,12 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
+#include <optional>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 
@@ -23,6 +30,72 @@ namespace {
 
 // Covers the largest QSS icon slot (the switcher's 48px) at 2x output scale.
 constexpr int kIconRasterSize = 96;
+constexpr qint64 kMaxDesktopFileBytes = 1024 * 1024;
+constexpr qint64 kMaxIconFileBytes = 8 * 1024 * 1024;
+constexpr int kMaxIconDimension = 4096;
+
+struct ScopedFd {
+    int fd = -1;
+    explicit ScopedFd(int f) : fd(f) {}
+    ~ScopedFd() {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+    ScopedFd(const ScopedFd &) = delete;
+    ScopedFd &operator=(const ScopedFd &) = delete;
+};
+
+bool is_safe_path_component(const QString &value) {
+    if (value.isEmpty() || value == QLatin1String(".")) {
+        return false;
+    }
+    return !value.contains(QLatin1Char('/'))
+        && !value.contains(QLatin1Char('\\'))
+        && !value.contains(QLatin1String(".."))
+        && !value.contains(QChar(0));
+}
+
+// Opens without blocking on FIFOs/devices, verifies S_ISREG, and caps size.
+std::optional<QByteArray> read_regular_file(const QString &path, qint64 max_bytes) {
+    if (path.isEmpty() || path.contains(QChar(0))) {
+        return std::nullopt;
+    }
+    const QByteArray encoded = QFile::encodeName(path);
+    ScopedFd fd(::open(encoded.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    if (fd.fd < 0) {
+        return std::nullopt;
+    }
+    struct stat st = {};
+    if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return std::nullopt;
+    }
+    if (st.st_size < 0 || st.st_size > max_bytes) {
+        return std::nullopt;
+    }
+
+    QByteArray data;
+    if (st.st_size > 0) {
+        data.reserve(static_cast<qsizetype>(st.st_size));
+    }
+    char buf[16384];
+    for (;;) {
+        const ssize_t n = ::read(fd.fd, buf, sizeof(buf));
+        if (n > 0) {
+            if (data.size() + n > max_bytes) {
+                return std::nullopt;
+            }
+            data.append(buf, static_cast<qsizetype>(n));
+        } else if (n == 0) {
+            break;
+        } else if (errno == EINTR) {
+            continue;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return data;
+}
 
 QStringList data_dirs() {
     QStringList dirs;
@@ -53,14 +126,14 @@ struct DesktopEntry {
     bool hidden = false;
 };
 
-DesktopEntry read_desktop_entry(const QString &path) {
-    DesktopEntry entry;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return entry;
+std::optional<DesktopEntry> read_desktop_entry(const QString &path) {
+    const std::optional<QByteArray> data = read_regular_file(path, kMaxDesktopFileBytes);
+    if (!data) {
+        return std::nullopt;
     }
+    DesktopEntry entry;
     bool in_entry = false;
-    QTextStream in(&file);
+    QTextStream in(*data);
     while (!in.atEnd()) {
         const QString line = in.readLine().trimmed();
         if (line.isEmpty() || line.startsWith('#')) {
@@ -95,12 +168,19 @@ DesktopEntry read_desktop_entry(const QString &path) {
     return entry;
 }
 
-QIcon icon_from_desktop_file(const QString &path) {
-    const QString icon_value = read_desktop_entry(path).icon;
-    if (icon_value.isEmpty()) {
-        return QIcon();
+IconImagePtr rasterize_image(QImage image) {
+    if (image.isNull() || image.width() <= 0 || image.height() <= 0
+            || image.width() > kMaxIconDimension || image.height() > kMaxIconDimension) {
+        return nullptr;
     }
-    return QDir::isAbsolutePath(icon_value) ? QIcon(icon_value) : QIcon::fromTheme(icon_value);
+    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (image.width() != kIconRasterSize || image.height() != kIconRasterSize) {
+        image = image.scaled(kIconRasterSize, kIconRasterSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    auto result = std::make_shared<biome_decoration::IconImage>();
+    result->size = kIconRasterSize;
+    result->pixels.assign(image.constBits(), image.constBits() + static_cast<size_t>(image.sizeInBytes()));
+    return result;
 }
 
 IconImagePtr rasterize(const QIcon &icon) {
@@ -111,14 +191,21 @@ IconImagePtr rasterize(const QIcon &icon) {
     if (pixmap.isNull()) {
         return nullptr;
     }
-    QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    if (image.width() != kIconRasterSize || image.height() != kIconRasterSize) {
-        image = image.scaled(kIconRasterSize, kIconRasterSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return rasterize_image(pixmap.toImage());
+}
+
+IconImagePtr icon_from_desktop_file(const QString &path) {
+    const std::optional<DesktopEntry> entry = read_desktop_entry(path);
+    if (!entry || entry->icon.isEmpty()) {
+        return nullptr;
     }
-    auto result = std::make_shared<biome_decoration::IconImage>();
-    result->size = kIconRasterSize;
-    result->pixels.assign(image.constBits(), image.constBits() + static_cast<size_t>(image.sizeInBytes()));
-    return result;
+    if (QDir::isAbsolutePath(entry->icon)) {
+        return load_icon_file(entry->icon);
+    }
+    if (!is_safe_path_component(entry->icon)) {
+        return nullptr;
+    }
+    return rasterize(QIcon::fromTheme(entry->icon));
 }
 
 std::unordered_map<std::string, IconImagePtr> g_app_id_icon_cache;
@@ -133,7 +220,7 @@ QStringList icon_theme_search_paths() {
 }
 
 bool icon_theme_exists(const QString &name) {
-    if (name.isEmpty()) {
+    if (!is_safe_path_component(name)) {
         return false;
     }
     QStringList dirs = QIcon::themeSearchPaths();
@@ -151,12 +238,12 @@ bool icon_theme_exists(const QString &name) {
 }
 
 QString read_gtk_icon_theme(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    const std::optional<QByteArray> data = read_regular_file(path, kMaxDesktopFileBytes);
+    if (!data) {
         return {};
     }
     bool in_settings = false;
-    QTextStream in(&file);
+    QTextStream in(*data);
     while (!in.atEnd()) {
         const QString line = in.readLine().trimmed();
         if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) {
@@ -219,40 +306,41 @@ void clear_app_icon_cache() {
 }
 
 QString find_desktop_file(const QString &app_id, const QStringList &app_dirs) {
+    if (!is_safe_path_component(app_id)) {
+        return {};
+    }
     QString id = app_id;
     if (id.endsWith(QLatin1String(".desktop"))) {
         id.chop(8);
     }
-    if (id.isEmpty()) {
+    if (!is_safe_path_component(id)) {
         return {};
     }
 
     // Prefer visible entries over NoDisplay=true so a visible StartupWMClass
     // match beats a hidden system entry sharing the same bare app_id.
     QString nodisplay_exact;
-    if (!id.contains('/') && !id.contains('\\')) {
-        QStringList exact_names{id + QStringLiteral(".desktop")};
-        const QString lower = id.toLower() + QStringLiteral(".desktop");
-        if (lower != exact_names.first()) {
-            exact_names.append(lower);
-        }
-        for (const QString &filename : exact_names) {
-            for (const QString &dir : app_dirs) {
-                const QString path = dir + QLatin1Char('/') + filename;
-                if (!QFileInfo::exists(path)) {
-                    continue;
-                }
-                const DesktopEntry entry = read_desktop_entry(path);
-                if (!entry.hidden) {
-                    if (!entry.no_display) {
-                        return path;
-                    }
-                    if (nodisplay_exact.isEmpty()) {
-                        nodisplay_exact = path;
-                    }
-                }
-                break;
+    QStringList exact_names{id + QStringLiteral(".desktop")};
+    const QString lower = id.toLower() + QStringLiteral(".desktop");
+    if (lower != exact_names.first()) {
+        exact_names.append(lower);
+    }
+    for (const QString &filename : exact_names) {
+        for (const QString &dir : app_dirs) {
+            const QString path = dir + QLatin1Char('/') + filename;
+            const std::optional<DesktopEntry> entry = read_desktop_entry(path);
+            if (!entry) {
+                continue;
             }
+            if (!entry->hidden) {
+                if (!entry->no_display) {
+                    return path;
+                }
+                if (nodisplay_exact.isEmpty()) {
+                    nodisplay_exact = path;
+                }
+            }
+            break;
         }
     }
 
@@ -272,16 +360,19 @@ QString find_desktop_file(const QString &app_id, const QStringList &app_dirs) {
             if (seen_names.contains(name)) {
                 continue;
             }
+            const std::optional<DesktopEntry> entry = read_desktop_entry(info.absoluteFilePath());
+            if (!entry) {
+                continue;
+            }
             seen_names.insert(name);
-            const DesktopEntry entry = read_desktop_entry(info.absoluteFilePath());
-            if (entry.hidden || entry.startup_wm_class.isEmpty()) {
+            if (entry->hidden || entry->startup_wm_class.isEmpty()) {
                 continue;
             }
-            const bool exact_wm = (entry.startup_wm_class == id);
-            if (!exact_wm && entry.startup_wm_class.compare(id, Qt::CaseInsensitive) != 0) {
+            const bool exact_wm = (entry->startup_wm_class == id);
+            if (!exact_wm && entry->startup_wm_class.compare(id, Qt::CaseInsensitive) != 0) {
                 continue;
             }
-            if (!entry.no_display) {
+            if (!entry->no_display) {
                 if (exact_wm) {
                     return info.absoluteFilePath();
                 }
@@ -310,8 +401,32 @@ QString find_desktop_file(const QString &app_id, const QStringList &app_dirs) {
     return nodisplay_wm_ci;
 }
 
+IconImagePtr load_icon_file(const QString &path) {
+    std::optional<QByteArray> bytes = read_regular_file(path, kMaxIconFileBytes);
+    if (!bytes || bytes->isEmpty()) {
+        return nullptr;
+    }
+    QBuffer buffer(&*bytes);
+    if (!buffer.open(QIODevice::ReadOnly)) {
+        return nullptr;
+    }
+    QImageReader reader(&buffer);
+    reader.setDecideFormatFromContent(true);
+    const QSize declared = reader.size();
+    if (declared.isValid() && (declared.width() <= 0 || declared.height() <= 0
+            || declared.width() > kMaxIconDimension || declared.height() > kMaxIconDimension)) {
+        return nullptr;
+    }
+    const QByteArray format = reader.format().toLower();
+    if (format == "svg" || format == "svgz") {
+        reader.setScaledSize(QSize(kIconRasterSize, kIconRasterSize));
+    }
+    return rasterize_image(reader.read());
+}
+
 IconImagePtr resolve_app_id_icon(const std::string &app_id) {
-    if (app_id.empty()) {
+    const QString qid = QString::fromStdString(app_id);
+    if (!is_safe_path_component(qid)) {
         return nullptr;
     }
     auto cached = g_app_id_icon_cache.find(app_id);
@@ -319,11 +434,11 @@ IconImagePtr resolve_app_id_icon(const std::string &app_id) {
         return cached->second;
     }
 
-    const QString path = find_desktop_file(QString::fromStdString(app_id), application_dirs());
+    const QString path = find_desktop_file(qid, application_dirs());
 
     IconImagePtr result;
     if (!path.isEmpty()) {
-        result = rasterize(icon_from_desktop_file(path));
+        result = icon_from_desktop_file(path);
     }
     g_app_id_icon_cache.emplace(app_id, result);
     return result;
@@ -341,7 +456,9 @@ IconImagePtr resolve_xwayland_icon(
             uint32_t best_width = 0;
             uint32_t best_height = 0;
             while (iter.rem > 0) {
-                if (iter.width > 0 && iter.height > 0) {
+                if (iter.width > 0 && iter.height > 0
+                        && iter.width <= static_cast<uint32_t>(kMaxIconDimension)
+                        && iter.height <= static_cast<uint32_t>(kMaxIconDimension)) {
                     int distance = static_cast<int>(iter.width) - kIconRasterSize;
                     int best_distance = static_cast<int>(best_width) - kIconRasterSize;
                     bool closer = best_data == nullptr
@@ -360,8 +477,7 @@ IconImagePtr resolve_xwayland_icon(
             if (best_data != nullptr) {
                 QImage image(reinterpret_cast<const uchar *>(best_data),
                     static_cast<int>(best_width), static_cast<int>(best_height), QImage::Format_ARGB32);
-                result = rasterize(QIcon(QPixmap::fromImage(
-                    image.convertToFormat(QImage::Format_ARGB32_Premultiplied))));
+                result = rasterize_image(image);
             }
             xcb_ewmh_get_wm_icon_reply_wipe(&reply);
             if (result != nullptr) {

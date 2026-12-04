@@ -74,7 +74,11 @@ and the menu refuses to open while locked.
 
 Keyboard: see "Keyboard-focus chokepoint". Keybindings, the switcher and
 modifier taps are gated while locked except VT switch (matches sway); every
-other key goes to the lock client.
+other key goes to the lock client. The same non-VT shortcut gate applies while
+an exclusive `overlay`-layer surface holds focus (e.g. a modal logout prompt),
+so launchers and workspace switches cannot fire behind it. Drag-and-drop
+starts (`request_start_drag`) are rejected unconditionally while locked,
+cancelling any attached data source.
 
 `session_locked` (survives a lock client crash) and `lock.active` (nulled
 the moment that lock's `wl_resource` is gone, crash or not) are deliberately
@@ -400,8 +404,10 @@ screencopy.
   (minimized/other-workspace) windows and would include windows stacked above.
 - One source per toplevel, created on first request, freed with the scene.
 - Frames are only sent on damage, so a static window yields one frame.
-- Toplevel capture scenes are disabled (`foreign_toplevel_set_capture_blank`)
-  while the session is locked so window contents are blanked on lock.
+- Toplevel capture scenes are disabled and active capture sources are revoked
+  (`foreign_toplevel_set_capture_blank`) when entering lock, and new
+  per-toplevel capture requests receive an inert source while locked so clients
+  cannot hold a live capture handle across a lock cycle.
 
 ## Data control (`core/main.cpp`)
 
@@ -596,10 +602,15 @@ shell's config.
   from the platform theme. An icon-theme change clears the app-icon raster
   cache and `QPixmapCache` and re-resolves every mapped window's icon; a
   `QApplication::font()` change runs `reload_decoration_theme()`.
-- **App-icon ownership:** `app_icon.cpp` caches `.desktop` rasters in
-  `std::shared_ptr<const IconImage>` handed out without copying pixels;
+- **App-icon ownership & hardening:** `app_icon.cpp` caches `.desktop` rasters
+  in `std::shared_ptr<const IconImage>` handed out without copying pixels;
   `xdg_toplevel.set_app_id`, `wlr_xwayland_surface.set_class` and `set_icon`
-  re-resolve live.
+  re-resolve live. `app_id` and non-absolute `Icon=` names containing `/`, `\`,
+  `..`, or NUL are rejected; `.desktop`, icon, and fallback GTK settings files
+  are opened with `O_NONBLOCK | O_CLOEXEC` and verified `S_ISREG` before
+  reading (blocking FIFO/device-node wedges) with bounded file-size (1 MiB
+  `.desktop`, 8 MiB icon) and decoded-dimension (4096×4096, including X11
+  `_NET_WM_ICON`) caps.
 
 ## Cursor theme contract (`core/cursor_config.cpp`, `ipc/cursor_theme_watcher.cpp`)
 

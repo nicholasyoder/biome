@@ -37,6 +37,9 @@ void clear_app_icon_cache();
 // Resolves an app_id/WM_CLASS to a .desktop file across XDG application dirs.
 QString find_desktop_file(const QString &app_id, const QStringList &app_dirs);
 
+// Loads and rasterizes a single icon file with regular-file, size, and dimension bounds.
+IconImagePtr load_icon_file(const QString &path);
+
 // Cache-owned raster for app_id (null if unresolved).
 IconImagePtr resolve_app_id_icon(const std::string &app_id);
 
