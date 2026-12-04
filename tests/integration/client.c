@@ -4,12 +4,15 @@
 //   win <title> [remap|ssd]  map an xdg toplevel (unmap and remap it, or ask for
 //                         server-side decorations)
 //   panel                 exclusive-zone layer surface on every output
-//   lock                  lock; a lock surface per output; logs enter/key
+//   lock [drag-on-click]  lock; a lock surface per output; SIGUSR1 unlocks; logs enter/key
+//   layer <top|overlay> <exclusive|none>  layer surface on every output; logs enter/key
+//   capture               drive ext-image-copy-capture on first foreign toplevel via stdin
 //   power on|off          set every output's DPMS mode, then exit
-//   workspaces <id>       list ext-workspace handles, activate <id>, report the result
+//   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vptr [output] [hold]  send pointer events via wlr-virtual-pointer-unstable-v1
+//   vchord <ctrl-alt-2|ctrl-alt-f1>  send a Ctrl+Alt chord via virtual-keyboard-unstable-v1
+//   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
 //   globals [nondumpable-before|nondumpable-after]  list advertised Wayland globals
@@ -18,6 +21,8 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +36,9 @@
 #include <wayland-client.h>
 
 #include "ext-data-control-v1-client-protocol.h"
+#include "ext-foreign-toplevel-list-v1-client-protocol.h"
+#include "ext-image-capture-source-v1-client-protocol.h"
+#include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
@@ -59,6 +67,11 @@ static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
 static struct ext_data_control_manager_v1 *ext_dc_manager;
 static struct wp_security_context_manager_v1 *sec_ctx_manager;
+static struct wl_data_device_manager *data_device_manager;
+static struct ext_foreign_toplevel_list_v1 *ftl_list;
+static struct ext_foreign_toplevel_image_capture_source_manager_v1 *ftl_cap_mgr;
+static struct ext_image_copy_capture_manager_v1 *cap_mgr;
+static struct ext_foreign_toplevel_handle_v1 *cap_toplevel;
 static int list_globals_mode;
 static int post_dumpable_saw_lock;
 static uint32_t ext_dc_version;
@@ -69,6 +82,11 @@ static uint32_t presentation_version;
 static uint32_t presentation_clock_id;
 static int have_clock_id;
 static struct ext_session_lock_v1 *lock;
+static int drag_on_click;
+static struct wl_surface *pointer_focus_surface;
+static volatile sig_atomic_t unlock_requested;
+static uint32_t layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+static uint32_t layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 static const char *mode;
 static int started;
 static struct wl_surface *window_surface;
@@ -141,13 +159,33 @@ static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t delay) 
 }
 static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat};
 
+// ---- wl_data_source (drag-on-click test) ----
+static void ds_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void ds_send(void *d, struct wl_data_source *s, const char *m, int32_t fd) {
+    (void)d; (void)s; (void)m;
+    close(fd);
+}
+static void ds_cancelled(void *d, struct wl_data_source *s) {
+    (void)d;
+    wl_data_source_destroy(s);
+    say("drag-cancelled");
+}
+static void ds_dnd_drop(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void ds_dnd_finish(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void ds_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+static const struct wl_data_source_listener drag_source_listener = {
+    ds_target, ds_send, ds_cancelled, ds_dnd_drop, ds_dnd_finish, ds_action,
+};
+
 // ---- pointer ----
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *surf, wl_fixed_t x, wl_fixed_t y) {
     (void)d; (void)p; (void)s; (void)x; (void)y;
+    pointer_focus_surface = surf;
     say("pointer-enter %s", surface_name(surf));
 }
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *surf) {
     (void)d; (void)p; (void)s;
+    if (pointer_focus_surface == surf) pointer_focus_surface = NULL;
     say("pointer-leave %s", surface_name(surf));
 }
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
@@ -155,8 +193,17 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
     say("pointer-motion %.0f %.0f", wl_fixed_to_double(x), wl_fixed_to_double(y));
 }
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
-    (void)d; (void)p; (void)s; (void)t;
+    (void)d; (void)p; (void)t;
     say("pointer-button %u %s", b, st == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
+    if (drag_on_click && st == WL_POINTER_BUTTON_STATE_PRESSED && pointer_focus_surface && data_device_manager && seat) {
+        struct wl_data_device *dev = wl_data_device_manager_get_data_device(data_device_manager, seat);
+        struct wl_data_source *src = wl_data_device_manager_create_data_source(data_device_manager);
+        wl_data_source_add_listener(src, &drag_source_listener, NULL);
+        wl_data_source_offer(src, "text/plain");
+        wl_data_device_start_drag(dev, src, pointer_focus_surface, NULL, s);
+        wl_display_flush(display);
+        say("drag-requested");
+    }
 }
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t val) {
     (void)d; (void)p; (void)t; (void)val;
@@ -254,6 +301,14 @@ static void setup_output(struct output *o) {
         zwlr_layer_surface_v1_set_exclusive_zone(l, 30);
         zwlr_layer_surface_v1_add_listener(l, &layer_listener, o->surface);
         wl_surface_commit(o->surface);
+    } else if (!strcmp(mode, "layer")) {
+        o->surface = wl_compositor_create_surface(compositor);
+        struct zwlr_layer_surface_v1 *l =
+            zwlr_layer_shell_v1_get_layer_surface(layer_shell, o->surface, o->wl, layer_arg_layer, "test-layer");
+        zwlr_layer_surface_v1_set_size(l, 200, 100);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(l, layer_arg_kb);
+        zwlr_layer_surface_v1_add_listener(l, &layer_listener, o->surface);
+        wl_surface_commit(o->surface);
     }
 }
 
@@ -337,6 +392,9 @@ static void fb_discarded(void *d, struct wp_presentation_feedback *fb) {
 }
 static const struct wp_presentation_feedback_listener fb_listener = {fb_sync_output, fb_presented, fb_discarded};
 
+static const struct ext_foreign_toplevel_handle_v1_listener ftl_handle_listener;
+static const struct ext_foreign_toplevel_list_v1_listener ftl_list_listener;
+
 // ---- registry ----
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     (void)d;
@@ -375,6 +433,15 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         wlr_dc_version = v;
     } else if (!strcmp(iface, wp_security_context_manager_v1_interface.name)) {
         sec_ctx_manager = wl_registry_bind(r, name, &wp_security_context_manager_v1_interface, 1);
+    } else if (!strcmp(iface, wl_data_device_manager_interface.name)) {
+        data_device_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, v < 3 ? v : 3);
+    } else if (!strcmp(iface, ext_foreign_toplevel_list_v1_interface.name)) {
+        ftl_list = wl_registry_bind(r, name, &ext_foreign_toplevel_list_v1_interface, 1);
+        ext_foreign_toplevel_list_v1_add_listener(ftl_list, &ftl_list_listener, NULL);
+    } else if (!strcmp(iface, ext_foreign_toplevel_image_capture_source_manager_v1_interface.name)) {
+        ftl_cap_mgr = wl_registry_bind(r, name, &ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
+    } else if (!strcmp(iface, ext_image_copy_capture_manager_v1_interface.name)) {
+        cap_mgr = wl_registry_bind(r, name, &ext_image_copy_capture_manager_v1_interface, 1);
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -500,6 +567,9 @@ static int run_workspaces(const char *activate_id) {
         if (wl_display_dispatch(display) < 0) return 1;
     }
     print_workspaces();
+    if (!strcmp(activate_id, "-")) {
+        return 0;
+    }
     for (int i = 0; i < nworkspaces; i++) {
         if (!strcmp(workspaces[i].id, activate_id)) ext_workspace_handle_v1_activate(workspaces[i].handle);
     }
@@ -591,7 +661,59 @@ static int run_vkey(uint32_t keycode, int hold) {
     return 0;
 }
 
-static int run_vptr(const char *output_name, int hold) {
+static int run_vchord(const char *chord) {
+    if (!vk_manager || !seat) {
+        fprintf(stderr, "virtual-keyboard global missing\n");
+        return 1;
+    }
+    static const char keymap[] =
+        "xkb_keymap {\n"
+        "xkb_keycodes { <AE02> = 11; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
+        "xkb_types {\n"
+        "  type \"ONE_LEVEL\" { modifiers = none; };\n"
+        "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
+        "};\n"
+        "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
+        "xkb_symbols {\n"
+        "  key <AE02> { [ 2 ] };\n"
+        "  key <LCTL> { [ Control_L ] };\n"
+        "  key <LALT> { [ Alt_L ] };\n"
+        "  key <FK01> { type = \"CTRL+ALT\", [ F1, XF86Switch_VT_1 ] };\n"
+        "  modifier_map Control { <LCTL> };\n"
+        "  modifier_map Mod1 { <LALT> };\n"
+        "};\n"
+        "};\n";
+    uint32_t keycode = 0;
+    if (!strcmp(chord, "ctrl-alt-2")) {
+        keycode = 3; // KEY_2
+    } else if (!strcmp(chord, "ctrl-alt-f1")) {
+        keycode = 59; // KEY_F1
+    } else {
+        fprintf(stderr, "unknown chord %s\n", chord);
+        return 2;
+    }
+    int fd = memfd_create("vkeymap", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, keymap, sizeof(keymap)) != (ssize_t)sizeof(keymap)) {
+        return 2;
+    }
+    struct zwp_virtual_keyboard_v1 *vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
+    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(keymap));
+    close(fd);
+    wl_display_roundtrip(display);
+    usleep(50000);
+    // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
+    zwp_virtual_keyboard_v1_modifiers(vk, 12, 0, 0, 0);
+    zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+    wl_display_roundtrip(display);
+    zwp_virtual_keyboard_v1_destroy(vk);
+    wl_display_roundtrip(display);
+    say("vchord-done %s", chord);
+    return 0;
+}
+
+static int run_vptr(const char *output_name, int hold, int press_hold) {
     if (!vp_manager) {
         fprintf(stderr, "virtual-pointer global missing\n");
         return 1;
@@ -616,6 +738,16 @@ static int run_vptr(const char *output_name, int hold) {
     active_vptr = vp;
     zwlr_virtual_pointer_v1_motion_absolute(vp, 1, 500, 500, 1000, 1000);
     zwlr_virtual_pointer_v1_frame(vp);
+    if (press_hold) {
+        zwlr_virtual_pointer_v1_button(vp, 2, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_PRESSED);
+        zwlr_virtual_pointer_v1_frame(vp);
+        wl_display_roundtrip(display);
+        say("vptr-pressed");
+        while (wl_display_dispatch(display) != -1) {
+        }
+        zwlr_virtual_pointer_v1_destroy(vp);
+        return 0;
+    }
     zwlr_virtual_pointer_v1_motion(vp, 2, wl_fixed_from_int(5), wl_fixed_from_int(5));
     zwlr_virtual_pointer_v1_frame(vp);
     zwlr_virtual_pointer_v1_button(vp, 3, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_PRESSED);
@@ -844,6 +976,139 @@ static int run_sec_ctx(const char *sock_path) {
     return 0;
 }
 
+// ---- ext-image-copy-capture (foreign-toplevel) ----
+static void ftl_handle_closed(void *d, struct ext_foreign_toplevel_handle_v1 *h) { (void)d; (void)h; }
+static void ftl_handle_done(void *d, struct ext_foreign_toplevel_handle_v1 *h) { (void)d; (void)h; }
+static void ftl_handle_title(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *t) { (void)d; (void)h; (void)t; }
+static void ftl_handle_app_id(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *a) { (void)d; (void)h; (void)a; }
+static void ftl_handle_id(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *id) { (void)d; (void)h; (void)id; }
+static const struct ext_foreign_toplevel_handle_v1_listener ftl_handle_listener = {
+    ftl_handle_closed, ftl_handle_done, ftl_handle_title, ftl_handle_app_id, ftl_handle_id,
+};
+
+static void ftl_list_toplevel(void *d, struct ext_foreign_toplevel_list_v1 *l,
+                              struct ext_foreign_toplevel_handle_v1 *h) {
+    (void)d; (void)l;
+    ext_foreign_toplevel_handle_v1_add_listener(h, &ftl_handle_listener, NULL);
+    if (!cap_toplevel) {
+        cap_toplevel = h;
+    }
+}
+static void ftl_list_finished(void *d, struct ext_foreign_toplevel_list_v1 *l) { (void)d; (void)l; }
+static const struct ext_foreign_toplevel_list_v1_listener ftl_list_listener = {ftl_list_toplevel, ftl_list_finished};
+
+struct cap_slot {
+    char tag[32];
+    struct ext_image_capture_source_v1 *source;
+    struct ext_image_copy_capture_session_v1 *session;
+};
+static struct cap_slot cap_slots[8];
+static int ncap_slots;
+
+static void cap_buf_size(void *d, struct ext_image_copy_capture_session_v1 *s, uint32_t w, uint32_t h) {
+    (void)d; (void)s; (void)w; (void)h;
+}
+static void cap_shm_fmt(void *d, struct ext_image_copy_capture_session_v1 *s, uint32_t f) { (void)d; (void)s; (void)f; }
+static void cap_dmabuf_dev(void *d, struct ext_image_copy_capture_session_v1 *s, struct wl_array *dev) {
+    (void)d; (void)s; (void)dev;
+}
+static void cap_dmabuf_fmt(void *d, struct ext_image_copy_capture_session_v1 *s, uint32_t f, struct wl_array *m) {
+    (void)d; (void)s; (void)f; (void)m;
+}
+static void cap_done(void *d, struct ext_image_copy_capture_session_v1 *s) {
+    (void)s;
+    struct cap_slot *slot = d;
+    say("capture %s done", slot->tag);
+}
+static void cap_stopped(void *d, struct ext_image_copy_capture_session_v1 *s) {
+    (void)s;
+    struct cap_slot *slot = d;
+    say("capture %s stopped", slot->tag);
+}
+static const struct ext_image_copy_capture_session_v1_listener cap_session_listener = {
+    cap_buf_size, cap_shm_fmt, cap_dmabuf_dev, cap_dmabuf_fmt, cap_done, cap_stopped,
+};
+
+static int run_capture(void) {
+    if (!ftl_list || !ftl_cap_mgr || !cap_mgr) {
+        fprintf(stderr, "capture globals missing\n");
+        return 1;
+    }
+    while (!cap_toplevel) {
+        if (wl_display_dispatch(display) < 0) return 1;
+    }
+    say("toplevel-ready");
+    int wl_fd = wl_display_get_fd(display);
+    char line[128];
+    size_t used = 0;
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) return 1;
+        }
+        wl_display_flush(display);
+        struct pollfd fds[2] = {
+            {.fd = wl_fd, .events = POLLIN},
+            {.fd = STDIN_FILENO, .events = POLLIN},
+        };
+        int ret = poll(fds, 2, -1);
+        if (ret < 0) {
+            wl_display_cancel_read(display);
+            if (errno == EINTR) continue;
+            return 1;
+        }
+        if (fds[0].revents & POLLIN) {
+            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) return 1;
+        } else {
+            wl_display_cancel_read(display);
+        }
+        if (fds[1].revents & (POLLIN | POLLHUP)) {
+            char ch;
+            ssize_t n = read(STDIN_FILENO, &ch, 1);
+            if (n <= 0) break;
+            if (ch == '\n' || used + 1 >= sizeof line) {
+                line[used] = '\0';
+                used = 0;
+                char cmd[16], a[32], b[32];
+                if (sscanf(line, "%15s %31s %31s", cmd, a, b) >= 2 && ncap_slots < 8) {
+                    if (!strcmp(cmd, "start")) {
+                        struct cap_slot *slot = &cap_slots[ncap_slots++];
+                        snprintf(slot->tag, sizeof slot->tag, "%s", a);
+                        slot->source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
+                            ftl_cap_mgr, cap_toplevel);
+                        slot->session = ext_image_copy_capture_manager_v1_create_session(cap_mgr, slot->source, 0);
+                        ext_image_copy_capture_session_v1_add_listener(slot->session, &cap_session_listener, slot);
+                    } else if (!strcmp(cmd, "reuse")) {
+                        struct ext_image_capture_source_v1 *old = NULL;
+                        for (int i = 0; i < ncap_slots; i++) {
+                            if (!strcmp(cap_slots[i].tag, a)) {
+                                old = cap_slots[i].source;
+                                break;
+                            }
+                        }
+                        if (old) {
+                            struct cap_slot *slot = &cap_slots[ncap_slots++];
+                            snprintf(slot->tag, sizeof slot->tag, "%s", b);
+                            slot->source = old;
+                            slot->session = ext_image_copy_capture_manager_v1_create_session(cap_mgr, old, 0);
+                            ext_image_copy_capture_session_v1_add_listener(slot->session, &cap_session_listener, slot);
+                        }
+                    }
+                } else if (!strcmp(line, "quit")) {
+                    break;
+                }
+            } else {
+                line[used++] = ch;
+            }
+        }
+    }
+    return 0;
+}
+
+static void on_sigusr1(int sig) {
+    (void)sig;
+    unlock_requested = 1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s win|panel|lock|power ...\n", argv[0]);
@@ -908,10 +1173,17 @@ int main(int argc, char **argv) {
         int hold = argc > 3 && !strcmp(argv[3], "hold");
         return run_vkey(code, hold);
     }
+    if (!strcmp(mode, "vchord")) {
+        return run_vchord(argc > 2 ? argv[2] : "");
+    }
     if (!strcmp(mode, "vptr")) {
         const char *out = argc > 2 ? argv[2] : NULL;
         int hold = argc > 3 && !strcmp(argv[3], "hold");
-        return run_vptr(out, hold);
+        int press_hold = argc > 3 && !strcmp(argv[3], "press-hold");
+        return run_vptr(out, hold, press_hold);
+    }
+    if (!strcmp(mode, "capture")) {
+        return run_capture();
     }
     if (!strcmp(mode, "dc-watch")) {
         return run_dc_watch();
@@ -933,14 +1205,41 @@ int main(int argc, char **argv) {
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
                    argc > 3 && !strcmp(argv[3], "ssd"));
     } else if (!strcmp(mode, "lock")) {
+        drag_on_click = argc > 2 && !strcmp(argv[2], "drag-on-click");
+        struct sigaction sa = {0};
+        sa.sa_handler = on_sigusr1;
+        sigaction(SIGUSR1, &sa, NULL);
         lock = ext_session_lock_manager_v1_lock(lock_manager);
         ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
+    } else if (!strcmp(mode, "layer")) {
+        if (argc > 2 && !strcmp(argv[2], "top")) {
+            layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+        } else {
+            layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+        }
+        if (argc > 3 && !strcmp(argv[3], "none")) {
+            layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+        } else {
+            layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+        }
     }
     started = 1;
     for (int i = 0; i < MAX_OUTPUTS; i++) {
         if (outputs[i].wl) setup_output(&outputs[i]);
     }
-    while (wl_display_dispatch(display) != -1) {
+    for (;;) {
+        if (unlock_requested && lock) {
+            unlock_requested = 0;
+            ext_session_lock_v1_unlock_and_destroy(lock);
+            lock = NULL;
+            wl_display_roundtrip(display);
+            say("unlocked");
+            break;
+        }
+        if (wl_display_dispatch(display) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
     }
     say("disconnected");
     return 0;

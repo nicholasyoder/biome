@@ -50,6 +50,20 @@ void keybindings_finish(BiomeServer *server) {
 
 namespace {
 
+// Suppresses non-VT shortcuts while locked or while a modal overlay surface
+// holds exclusive keyboard focus.
+bool shortcuts_suppressed(BiomeServer *server) {
+    if (server->session_locked) {
+        return true;
+    }
+    wlr_surface *exclusive = layer_shell_exclusive_focus(server);
+    if (exclusive == nullptr) {
+        return false;
+    }
+    wlr_layer_surface_v1 *layer = wlr_layer_surface_v1_try_from_wlr_surface(exclusive);
+    return layer != nullptr && layer->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+}
+
 // Alt-Tab/Alt-Shift-Tab. Not a builtin_keybindings() entry: it spans a whole
 // Alt-hold, and xkb turns Shift+Tab into ISO_Left_Tab, which the table's exact
 // (modmask, keysym) match can't express.
@@ -144,12 +158,9 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
         return true;
     }
 
-    // No keybinding of any kind - built-in, switcher, or portal-registered -
-    // should fire while the session is locked; returning false lets the raw
-    // key event fall through to whatever currently has keyboard focus (the
-    // lock surface), which needs real keystrokes for its own password-entry
-    // UI.
-    if (server->session_locked) {
+    // Suppress non-VT shortcuts while locked or under an exclusive overlay so
+    // keystrokes go to the lock screen / modal prompt.
+    if (shortcuts_suppressed(server)) {
         return false;
     }
 
@@ -204,8 +215,8 @@ bool handle_key_release(BiomeServer *server, wlr_keyboard *keyboard, uint32_t ke
 
 bool handle_modifier_tap(BiomeServer *server, xkb_keysym_t sym, uint32_t modifiers, bool pressed,
         bool consumed) {
-    // No keybinding fires while the lock surface needs real keystrokes.
-    if (server->session_locked) {
+    if (shortcuts_suppressed(server)) {
+        server->keys->tap = ModifierTap{};
         return false;
     }
     const ModifierTap::Result step = server->keys->tap.step(sym, modifiers, pressed, consumed);

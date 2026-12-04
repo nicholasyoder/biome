@@ -22,7 +22,8 @@ void foreign_toplevel_create(BiomeToplevel *toplevel);
 // Called once from toplevel_unmap.
 void foreign_toplevel_destroy(BiomeToplevel *toplevel);
 
-// Hides/shows every window's private capture scene; blank while the session is locked.
+// Hides/shows every window's private capture scene; blanking also revokes
+// active capture sources while the session is locked.
 void foreign_toplevel_set_capture_blank(BiomeServer *server, bool blank);
 
 // Tears down per-window capture sources tied to the old renderer/allocator and

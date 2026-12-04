@@ -353,15 +353,21 @@ static void seat_request_set_primary_selection(wl_listener *listener, void *data
 static void seat_request_start_drag(wl_listener *listener, void *data) {
     BiomeServer *server = biome_server_from(listener, BiomeInput, request_start_drag);
     auto *event = static_cast<wlr_seat_request_start_drag_event *>(data);
+    if (server->session_locked) {
+        wlr_data_source_destroy(event->drag->source);
+        return;
+    }
     wlr_touch_point *point = nullptr;
     if (wlr_seat_validate_pointer_grab_serial(server->seat, event->origin, event->serial)) {
         wlr_seat_start_pointer_drag(server->seat, event->drag, event->serial);
-    } else if (wlr_seat_validate_touch_grab_serial(server->seat, event->origin, event->serial, &point)) {
-        wlr_seat_start_touch_drag(server->seat, event->drag, event->serial, point);
+        return;
     }
-    // An invalid serial (spoofed/stale client request) is simply dropped -
-    // wlroots has no public wlr_drag_destroy() to release the rejected
-    // wlr_drag, a known upstream API gap, not something to work around here.
+    if (wlr_seat_validate_touch_grab_serial(server->seat, event->origin, event->serial, &point)) {
+        wlr_seat_start_touch_drag(server->seat, event->drag, event->serial, point);
+        return;
+    }
+    // Cancel any attached source (also destroys the rejected wlr_drag).
+    wlr_data_source_destroy(event->drag->source);
 }
 
 static void seat_start_drag(wl_listener *listener, void *data) {

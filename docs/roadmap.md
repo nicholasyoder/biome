@@ -41,12 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Lock, overlay & untrusted-input hardening** ([detail](security-hardening.md#lock-and-input-hardening)).
-  Reject `request_start_drag` while locked; reject new per-toplevel capture
-  requests and revoke active capture sources on lock; suppress non-VT global
-  shortcuts while an exclusive `overlay` layer surface holds focus; harden
-  `app_icon` loading against path traversal, FIFO/device opens, and oversized
-  icons.
 - **Explicit sync (`linux-drm-syncobj-v1`).** Create
   `wlr_linux_drm_syncobj_manager_v1` when renderer/backend expose timeline
   sync; wlroots 0.20 `wlr_scene` already wires acquire/release timelines end
