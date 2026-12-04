@@ -20,6 +20,7 @@
 //   bind-guess <name>     attempt to bind ext_session_lock_manager_v1 by guessed global name
 //   explicit-sync <drm-node> [hold]  exercise linux-drm-syncobj-v1 acquire/release timelines
 //   color-repr [hold]     exercise wp_color_representation_manager_v1 & wl_compositor v6
+//   activate-win <title>  map a window and drive xdg-activation-v1 via stdin
 #define _GNU_SOURCE
 #include <drm/drm.h>
 #include <errno.h>
@@ -54,6 +55,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -68,6 +70,8 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
 static struct zwlr_output_power_manager_v1 *power_manager;
 static struct wl_seat *seat;
+static struct xdg_activation_v1 *activation_mgr;
+static uint32_t last_key_serial;
 static struct ext_workspace_manager_v1 *workspace_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct wp_presentation *presentation;
@@ -166,8 +170,11 @@ static void kb_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_
     say("leave %s", surface_name(s));
 }
 static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t state) {
-    (void)d; (void)k; (void)serial; (void)t;
-    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) say("key %u", key);
+    (void)d; (void)k; (void)t;
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        last_key_serial = serial;
+        say("key %u", key);
+    }
 }
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
     (void)d; (void)k; (void)s; (void)a; (void)b; (void)c; (void)g;
@@ -477,6 +484,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         ext_workspace_manager_v1_add_listener(workspace_manager, &workspace_manager_listener, NULL);
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) {
         decoration_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
+        activation_mgr = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
     } else if (!strcmp(iface, wp_presentation_interface.name)) {
         presentation_version = v;
         presentation = wl_registry_bind(r, name, &wp_presentation_interface, v < 2 ? v : 2);
@@ -653,8 +662,9 @@ static void run_window(const char *title, int remap, int ssd, int inhibit) {
 
 static void print_workspaces(void) {
     for (int i = 0; i < nworkspaces; i++) {
-        say("workspace id=%s name=%s%s", workspaces[i].id, workspaces[i].name,
-            (workspaces[i].state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) ? " active" : "");
+        say("workspace id=%s name=%s%s%s", workspaces[i].id, workspaces[i].name,
+            (workspaces[i].state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) ? " active" : "",
+            (workspaces[i].state & EXT_WORKSPACE_HANDLE_V1_STATE_URGENT) ? " urgent" : "");
     }
 }
 
@@ -1397,6 +1407,106 @@ static int run_color_repr(int hold) {
     return 0;
 }
 
+// ---- xdg-activation-v1 ----
+struct activation_token_wait {
+    char value[128];
+    int done;
+};
+
+static void activation_token_done(void *d, struct xdg_activation_token_v1 *tok, const char *token) {
+    (void)tok;
+    struct activation_token_wait *w = d;
+    snprintf(w->value, sizeof w->value, "%s", token ? token : "");
+    w->done = 1;
+}
+static const struct xdg_activation_token_v1_listener activation_token_listener = {activation_token_done};
+
+static int mint_activation_token(uint32_t serial, char out[128]) {
+    struct xdg_activation_token_v1 *tok = xdg_activation_v1_get_activation_token(activation_mgr);
+    struct activation_token_wait w = {.done = 0};
+    xdg_activation_token_v1_add_listener(tok, &activation_token_listener, &w);
+    if (seat) {
+        xdg_activation_token_v1_set_serial(tok, serial, seat);
+    }
+    if (window_surface) {
+        xdg_activation_token_v1_set_surface(tok, window_surface);
+    }
+    xdg_activation_token_v1_commit(tok);
+    while (!w.done) {
+        if (wl_display_dispatch(display) < 0) {
+            xdg_activation_token_v1_destroy(tok);
+            return -1;
+        }
+    }
+    xdg_activation_token_v1_destroy(tok);
+    snprintf(out, 128, "%s", w.value);
+    return 0;
+}
+
+static int run_activate_win(const char *title) {
+    if (!activation_mgr || !wm_base || !compositor || !shm) {
+        fprintf(stderr, "xdg-activation-v1 globals missing\n");
+        return 1;
+    }
+    run_window(title, 0, 0, 0);
+    int wl_fd = wl_display_get_fd(display);
+    char line[256];
+    size_t used = 0;
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) return 1;
+        }
+        wl_display_flush(display);
+        struct pollfd fds[2] = {
+            {.fd = wl_fd, .events = POLLIN},
+            {.fd = STDIN_FILENO, .events = POLLIN},
+        };
+        int ret = poll(fds, 2, -1);
+        if (ret < 0) {
+            wl_display_cancel_read(display);
+            if (errno == EINTR) continue;
+            return 1;
+        }
+        if (fds[0].revents & POLLIN) {
+            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) return 1;
+        } else {
+            wl_display_cancel_read(display);
+        }
+        if (fds[1].revents & (POLLIN | POLLHUP)) {
+            char ch;
+            ssize_t n = read(STDIN_FILENO, &ch, 1);
+            if (n <= 0) break;
+            if (ch == '\n' || used + 1 >= sizeof line) {
+                line[used] = '\0';
+                used = 0;
+                char cmd[32], arg[128];
+                if (sscanf(line, "%31s %127s", cmd, arg) == 2 && !strcmp(cmd, "activate")) {
+                    xdg_activation_v1_activate(activation_mgr, arg, window_surface);
+                    if (wl_display_roundtrip(display) < 0) return 1;
+                    say("activated %s", arg);
+                } else if (!strcmp(line, "activate-empty")) {
+                    xdg_activation_v1_activate(activation_mgr, "", window_surface);
+                    if (wl_display_roundtrip(display) < 0) return 1;
+                    say("activated-empty");
+                } else if (!strcmp(line, "token-bad")) {
+                    char tok[128];
+                    if (mint_activation_token(999999u, tok) < 0) return 1;
+                    say("token-bad %s", tok);
+                } else if (!strcmp(line, "token-fresh")) {
+                    char tok[128];
+                    if (mint_activation_token(last_key_serial, tok) < 0) return 1;
+                    say("token-fresh %s", tok);
+                } else if (!strcmp(line, "quit")) {
+                    break;
+                }
+            } else {
+                line[used++] = ch;
+            }
+        }
+    }
+    return 0;
+}
+
 static void on_sigusr1(int sig) {
     (void)sig;
     unlock_requested = 1;
@@ -1469,6 +1579,9 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "color-repr")) {
         int hold = argc > 2 && !strcmp(argv[2], "hold");
         return run_color_repr(hold);
+    }
+    if (!strcmp(mode, "activate-win")) {
+        return run_activate_win(argc > 2 ? argv[2] : "act-win");
     }
     if (!strcmp(mode, "vkey")) {
         uint32_t code = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 30;

@@ -541,6 +541,13 @@ Honored → `activate_toplevel()` (same as a taskbar click; no fullscreen
 exception). Otherwise → `set_toplevel_urgent()`: `urgent` QSS property on
 `#biomeFrame` and switcher icons, plus `ext-workspace-v1` `urgent` on the
 window's workspace; cleared on focus. Token lifetime is wlroots' 30 s.
+Because wlroots silently drops `xdg_activation_v1.activate` without emitting
+`request_activate` when a token is unknown, expired, already used, or was
+rejected at commit time, `xdg_activation.cpp` also registers a
+`wl_display_add_protocol_logger()` hook that runs before wlroots' handler:
+when `wlr_xdg_activation_v1_find_token()` misses, it marks a mapped target
+xdg toplevel urgent directly (known tokens fall through to
+`request_activate`).
 
 A popup has no raise or urgency: an honored token gives it keyboard focus
 (on map if not yet mapped), otherwise nothing. This is how a non-grabbing
@@ -553,9 +560,8 @@ urgency sets/clears it; neither focuses.
 Launchers must mint the token in the click handler, before hiding the menu
 (the issue-time focus check needs the menu surface still focused). A tray
 host passes one via SNI `ProvideXdgActivationToken` before `Activate`.
-Relaunching an app from a terminal (no `XDG_ACTIVATION_TOKEN`) only marks it
-urgent — intended, but only if the client sends a token wlroots accepted
-(e.g. seat-less); see the roadmap's rejected-token item.
+Relaunching an app from a terminal (no `XDG_ACTIVATION_TOKEN`, or an
+expired/rejected token) only marks it urgent — intended.
 
 ## Touch (`core/touch.cpp`, `core/touch_map.cpp`)
 

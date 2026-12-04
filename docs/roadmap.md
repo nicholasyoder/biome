@@ -41,9 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Urgent on rejected activation tokens.** Intercept `xdg_activation_v1.activate`
-  for unknown/expired tokens via `wl_display_add_protocol_logger()` and mark
-  the target toplevel urgent without patching wlroots.
 - **Atomic `wlr_scene` gamma, highest-Hz mode & RT scheduling.** Switch
   `gamma.cpp` from standalone `wlr_output_commit_state` to
   `wlr_scene_set_gamma_control_manager_v1()`; default unconfigured outputs to

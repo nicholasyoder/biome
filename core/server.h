@@ -284,6 +284,7 @@ struct BiomeActivation {
     wlr_xdg_activation_v1 *manager = nullptr;
     wl_listener new_token = {};
     wl_listener request_activate = {};
+    wl_protocol_logger *protocol_logger = nullptr;
     uint64_t press_recipient_changes = 0;
     wl_client *last_press_recipient = nullptr;
     // Honored activation for a popup not mapped yet; xdg_popup_map focuses it.
