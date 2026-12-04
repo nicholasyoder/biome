@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Add `keyboard-shortcuts-inhibit` (so VMs, RDP/VNC, and shortcut recorders can capture compositor shortcuts while focused), bump `wl_compositor` to v6 for preferred buffer scale and transform hints, and enable `color-representation-v1` for accurate video color and alpha handling
   - Add explicit sync (`linux-drm-syncobj-v1`) when the renderer and backend support DRM syncobj timelines for smoother frame pacing in Vulkan, Wayland, and Xwayland apps
   - Harden session lock, modal overlays, and icon loading: reject drag-and-drop and revoke per-window capture handles while locked, suppress non-VT global shortcuts behind exclusive overlay prompts, and guard desktop/icon file loading against path traversal, non-regular files, and oversized images
   - Recover automatically from GPU resets by recreating the renderer, allocator, and outputs instead of freezing the session, and rate-limit repeated GPU context-lost log floods

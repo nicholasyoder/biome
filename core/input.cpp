@@ -16,6 +16,7 @@
 static void server_new_input(wl_listener *listener, void *data);
 static void server_new_virtual_keyboard(wl_listener *listener, void *data);
 static void server_new_virtual_pointer(wl_listener *listener, void *data);
+static void server_new_shortcuts_inhibitor(wl_listener *listener, void *data);
 static void seat_request_cursor(wl_listener *listener, void *data);
 static void seat_request_set_selection(wl_listener *listener, void *data);
 static void seat_request_set_primary_selection(wl_listener *listener, void *data);
@@ -48,9 +49,15 @@ void input_init(BiomeServer *server) {
     server->input.new_virtual_pointer.notify = server_new_virtual_pointer;
     wl_signal_add(&server->input.virtual_pointer_manager->events.new_virtual_pointer,
         &server->input.new_virtual_pointer);
+
+    server->input.shortcuts_inhibit = wlr_keyboard_shortcuts_inhibit_v1_create(server->display);
+    server->input.new_shortcuts_inhibitor.notify = server_new_shortcuts_inhibitor;
+    wl_signal_add(&server->input.shortcuts_inhibit->events.new_inhibitor,
+        &server->input.new_shortcuts_inhibitor);
 }
 
 void input_finish(BiomeServer *server) {
+    wl_list_remove(&server->input.new_shortcuts_inhibitor.link);
     wl_list_remove(&server->input.new_virtual_pointer.link);
     wl_list_remove(&server->input.new_virtual_keyboard.link);
     wl_list_remove(&server->input.new_input.link);
@@ -304,6 +311,12 @@ static void server_new_virtual_pointer(wl_listener *listener, void *data) {
         vp->output_destroy.notify = virtual_pointer_handle_output_destroy;
         wl_signal_add(&event->suggested_output->events.destroy, &vp->output_destroy);
     }
+}
+
+static void server_new_shortcuts_inhibitor(wl_listener *listener, void *data) {
+    (void)listener;
+    auto *inhibitor = static_cast<wlr_keyboard_shortcuts_inhibitor_v1 *>(data);
+    wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
 }
 
 static void server_new_input(wl_listener *listener, void *data) {

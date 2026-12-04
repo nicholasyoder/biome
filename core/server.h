@@ -192,6 +192,8 @@ struct BiomeInput {
     wl_listener new_virtual_keyboard = {};
     wlr_virtual_pointer_manager_v1 *virtual_pointer_manager = nullptr;
     wl_listener new_virtual_pointer = {};
+    wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit = nullptr;
+    wl_listener new_shortcuts_inhibitor = {};
     wl_list keyboards = {};
 };
 

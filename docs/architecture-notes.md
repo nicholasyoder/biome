@@ -38,6 +38,35 @@ true (left unadvertised on pixman or backends without timeline sync).
   down after `wl_display_destroy_clients()`.
 - Unprivileged global: exposed to sandboxed clients and Xwayland.
 
+## Surface hints & color representation (`core/main.cpp`)
+
+- **`wl_compositor` v6:** `wlr_scene` and `wlr_cursor` emit
+  `preferred_buffer_scale` (and `preferred_buffer_transform` when
+  `linux_dmabuf` scanout feedback is active) automatically once v6 is
+  advertised.
+- **`color-representation-v1`:** `wlr_color_representation_manager_v1_create_with_renderer()`
+  snapshots the renderer's `color_encodings` at startup (no retained renderer
+  pointer, so it survives GPU reset recovery and cleans up on display destroy)
+  and `wlr_scene` forwards per-surface encoding/range automatically. Unprivileged
+  global: exposed to sandboxed video players and browsers.
+
+## Keyboard shortcuts inhibit (`core/input.cpp`, `core/keybindings.cpp`)
+
+`wlr_keyboard_shortcuts_inhibit_v1_create()` activates every new inhibitor
+immediately (`wlr_keyboard_shortcuts_inhibitor_v1_activate()`), matching
+sway/KWin policy.
+
+- When the seat's focused mapped surface holds an active inhibitor,
+  `shortcuts_suppressed()` suppresses non-VT shortcuts (built-ins, Alt-Tab
+  start, `GlobalShortcuts` bindings, bare-modifier taps) while leaving VT
+  switching (`XF86Switch_VT_1..12`), an already-active switcher, and an open
+  compositor window menu unaffected.
+- Focus loss restores shortcuts without emitting `inactive` (per protocol);
+  inhibition resumes automatically on refocus and ends when the inhibitor or
+  surface is destroyed.
+- Unprivileged global: exposed to sandboxed VM, RDP/VNC, and remote-desktop
+  clients.
+
 ## GPU reset recovery & log rate-limiting (`core/renderer.cpp`, `core/log.cpp`)
 
 `renderer_recovery_init()` listens on `renderer->events.lost` and defers

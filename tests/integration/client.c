@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Test client for run.sh. Prints progress lines to stdout for the driver.
-//   win <title> [remap|ssd]  map an xdg toplevel (unmap and remap it, or ask for
-//                         server-side decorations)
+//   win <title> [remap|ssd|inhibit]  map an xdg toplevel (unmap/remap, SSD, or
+//                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor)
 //   panel                 exclusive-zone layer surface on every output
 //   lock [drag-on-click]  lock; a lock surface per output; SIGUSR1 unlocks; logs enter/key
 //   layer <top|overlay> <exclusive|none>  layer surface on every output; logs enter/key
@@ -11,7 +11,7 @@
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vchord <ctrl-alt-2|ctrl-alt-f1>  send a Ctrl+Alt chord via virtual-keyboard-unstable-v1
+//   vchord <ctrl-alt-2|ctrl-alt-f1|alt-tab>  send a chord via virtual-keyboard-unstable-v1
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
@@ -19,6 +19,7 @@
 //   sec-ctx <sock-path>   mint a security-context-v1 listener socket and hold it open
 //   bind-guess <name>     attempt to bind ext_session_lock_manager_v1 by guessed global name
 //   explicit-sync <drm-node> [hold]  exercise linux-drm-syncobj-v1 acquire/release timelines
+//   color-repr [hold]     exercise wp_color_representation_manager_v1 & wl_compositor v6
 #define _GNU_SOURCE
 #include <drm/drm.h>
 #include <errno.h>
@@ -38,12 +39,14 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "color-representation-v1-client-protocol.h"
 #include "ext-data-control-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
+#include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "security-context-v1-client-protocol.h"
@@ -58,6 +61,7 @@
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
+static uint32_t compositor_version;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct zwlr_layer_shell_v1 *layer_shell;
@@ -69,6 +73,13 @@ static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct wp_presentation *presentation;
 static struct wp_linux_drm_syncobj_manager_v1 *syncobj_manager;
 static uint32_t syncobj_version;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit_mgr;
+static struct zwp_keyboard_shortcuts_inhibitor_v1 *shortcuts_inhibitor;
+static struct wp_color_representation_manager_v1 *color_repr_mgr;
+static uint32_t color_repr_version;
+static int color_repr_done;
+static int color_repr_saw_premult;
+static int color_repr_saw_identity_full;
 static struct zwp_virtual_keyboard_manager_v1 *vk_manager;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
 static struct ext_data_control_manager_v1 *ext_dc_manager;
@@ -91,6 +102,7 @@ static struct ext_session_lock_v1 *lock;
 static int drag_on_click;
 static struct wl_surface *pointer_focus_surface;
 static volatile sig_atomic_t unlock_requested;
+static volatile sig_atomic_t drop_inhibitor_requested;
 static uint32_t layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
 static uint32_t layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 static const char *mode;
@@ -401,6 +413,46 @@ static const struct wp_presentation_feedback_listener fb_listener = {fb_sync_out
 static const struct ext_foreign_toplevel_handle_v1_listener ftl_handle_listener;
 static const struct ext_foreign_toplevel_list_v1_listener ftl_list_listener;
 
+static void color_repr_alpha_mode(void *d, struct wp_color_representation_manager_v1 *m, uint32_t alpha_mode) {
+    (void)d; (void)m;
+    if (alpha_mode == WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL) {
+        color_repr_saw_premult = 1;
+    }
+    if (!strcmp(mode, "color-repr")) {
+        say("color-repr supported alpha=%u", alpha_mode);
+    }
+}
+static void color_repr_coeffs_range(void *d, struct wp_color_representation_manager_v1 *m,
+                                    uint32_t coeffs, uint32_t range) {
+    (void)d; (void)m;
+    if (coeffs == WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY &&
+        range == WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL) {
+        color_repr_saw_identity_full = 1;
+    }
+    if (!strcmp(mode, "color-repr")) {
+        say("color-repr supported coeffs=%u range=%u", coeffs, range);
+    }
+}
+static void color_repr_handle_done(void *d, struct wp_color_representation_manager_v1 *m) {
+    (void)d; (void)m;
+    color_repr_done = 1;
+}
+static const struct wp_color_representation_manager_v1_listener color_repr_mgr_listener = {
+    color_repr_alpha_mode, color_repr_coeffs_range, color_repr_handle_done
+};
+
+static void inhibitor_active(void *d, struct zwp_keyboard_shortcuts_inhibitor_v1 *inh) {
+    (void)d; (void)inh;
+    say("inhibitor active");
+}
+static void inhibitor_inactive(void *d, struct zwp_keyboard_shortcuts_inhibitor_v1 *inh) {
+    (void)d; (void)inh;
+    say("inhibitor inactive");
+}
+static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener inhibitor_listener = {
+    inhibitor_active, inhibitor_inactive
+};
+
 // ---- registry ----
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     (void)d;
@@ -408,7 +460,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         say("global %u %s %u", name, iface, v);
     }
     if (!strcmp(iface, wl_compositor_interface.name)) {
-        compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+        compositor_version = v;
+        compositor = wl_registry_bind(r, name, &wl_compositor_interface, v < 6 ? v : 6);
     } else if (!strcmp(iface, wl_shm_interface.name)) {
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
@@ -431,6 +484,12 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     } else if (!strcmp(iface, wp_linux_drm_syncobj_manager_v1_interface.name)) {
         syncobj_version = v;
         syncobj_manager = wl_registry_bind(r, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
+    } else if (!strcmp(iface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name)) {
+        shortcuts_inhibit_mgr = wl_registry_bind(r, name, &zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
+    } else if (!strcmp(iface, wp_color_representation_manager_v1_interface.name)) {
+        color_repr_version = v;
+        color_repr_mgr = wl_registry_bind(r, name, &wp_color_representation_manager_v1_interface, 1);
+        wp_color_representation_manager_v1_add_listener(color_repr_mgr, &color_repr_mgr_listener, NULL);
     } else if (!strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name)) {
         vk_manager = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
     } else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
@@ -529,9 +588,24 @@ static void surf_enter(void *d, struct wl_surface *s, struct wl_output *o) {
     }
 }
 static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
-static const struct wl_surface_listener surface_listener = {surf_enter, surf_leave};
+static void surf_preferred_scale(void *d, struct wl_surface *s, int32_t factor) {
+    (void)d; (void)s;
+    say("preferred-buffer-scale %d", factor);
+}
+static void surf_preferred_transform(void *d, struct wl_surface *s, uint32_t transform) {
+    (void)d; (void)s;
+    say("preferred-buffer-transform %u", transform);
+}
+static const struct wl_surface_listener surface_listener = {
+    surf_enter, surf_leave, surf_preferred_scale, surf_preferred_transform
+};
 
-static void run_window(const char *title, int remap, int ssd) {
+static void on_drop_inhibitor(int sig) {
+    (void)sig;
+    drop_inhibitor_requested = 1;
+}
+
+static void run_window(const char *title, int remap, int ssd, int inhibit) {
     xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
     struct wl_surface *s = wl_compositor_create_surface(compositor);
     wl_surface_add_listener(s, &surface_listener, NULL);
@@ -550,6 +624,19 @@ static void run_window(const char *title, int remap, int ssd) {
     wl_surface_attach(s, make_buffer(400, 300, 0xff40a040), 0, 0);
     wl_surface_commit(s);
     wl_display_roundtrip(display);
+    if (inhibit) {
+        if (!shortcuts_inhibit_mgr || !seat) {
+            fprintf(stderr, "keyboard-shortcuts-inhibit or seat missing\n");
+            exit(1);
+        }
+        struct sigaction sa = {0};
+        sa.sa_handler = on_drop_inhibitor;
+        sigaction(SIGUSR1, &sa, NULL);
+        shortcuts_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+            shortcuts_inhibit_mgr, s, seat);
+        zwp_keyboard_shortcuts_inhibitor_v1_add_listener(shortcuts_inhibitor, &inhibitor_listener, NULL);
+        wl_display_roundtrip(display);
+    }
     if (remap) {
         // Unmap via a null buffer; the next commit is an initial commit again.
         wl_surface_attach(s, NULL, 0, 0);
@@ -824,7 +911,7 @@ static int run_vchord(const char *chord) {
     }
     static const char keymap[] =
         "xkb_keymap {\n"
-        "xkb_keycodes { <AE02> = 11; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
+        "xkb_keycodes { <AE02> = 11; <TAB> = 23; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
         "xkb_types {\n"
         "  type \"ONE_LEVEL\" { modifiers = none; };\n"
         "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
@@ -832,6 +919,7 @@ static int run_vchord(const char *chord) {
         "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
         "xkb_symbols {\n"
         "  key <AE02> { [ 2 ] };\n"
+        "  key <TAB> { [ Tab ] };\n"
         "  key <LCTL> { [ Control_L ] };\n"
         "  key <LALT> { [ Alt_L ] };\n"
         "  key <FK01> { type = \"CTRL+ALT\", [ F1, XF86Switch_VT_1 ] };\n"
@@ -840,10 +928,14 @@ static int run_vchord(const char *chord) {
         "};\n"
         "};\n";
     uint32_t keycode = 0;
+    uint32_t mods = 12; // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
     if (!strcmp(chord, "ctrl-alt-2")) {
         keycode = 3; // KEY_2
     } else if (!strcmp(chord, "ctrl-alt-f1")) {
         keycode = 59; // KEY_F1
+    } else if (!strcmp(chord, "alt-tab")) {
+        keycode = 15; // KEY_TAB
+        mods = 8; // WLR_MODIFIER_ALT
     } else {
         fprintf(stderr, "unknown chord %s\n", chord);
         return 2;
@@ -857,8 +949,7 @@ static int run_vchord(const char *chord) {
     close(fd);
     wl_display_roundtrip(display);
     usleep(50000);
-    // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
-    zwp_virtual_keyboard_v1_modifiers(vk, 12, 0, 0, 0);
+    zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
     zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
     zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
     zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
@@ -1260,6 +1351,52 @@ static int run_capture(void) {
     return 0;
 }
 
+static int run_color_repr(int hold) {
+    if (!color_repr_mgr || !color_repr_done) {
+        fprintf(stderr, "wp_color_representation_manager_v1 missing or incomplete\n");
+        return 1;
+    }
+    say("compositor version=%u", compositor_version);
+    say("color-repr version=%u", color_repr_version);
+    if (!color_repr_saw_premult || !color_repr_saw_identity_full) {
+        fprintf(stderr, "color-repr missing baseline alpha/coeffs support\n");
+        return 1;
+    }
+
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    wl_surface_add_listener(s, &surface_listener, NULL);
+    window_surface = s;
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    xdg_toplevel_set_title(t, "color-repr");
+    wait_configure(s);
+
+    struct wp_color_representation_surface_v1 *cr =
+        wp_color_representation_manager_v1_get_surface(color_repr_mgr, s);
+    wp_color_representation_surface_v1_set_alpha_mode(
+        cr, WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL);
+    wp_color_representation_surface_v1_set_coefficients_and_range(
+        cr, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY,
+        WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL);
+    wl_surface_attach(s, make_buffer(400, 300, 0xff4080c0), 0, 0);
+    wl_surface_commit(s);
+    if (wl_display_roundtrip(display) < 0) {
+        fprintf(stderr, "color-repr commit failed\n");
+        return 1;
+    }
+    say("color-repr committed");
+    if (hold) {
+        for (;;) {
+            if (wl_display_dispatch(display) < 0) break;
+        }
+    }
+    wp_color_representation_surface_v1_destroy(cr);
+    return 0;
+}
+
 static void on_sigusr1(int sig) {
     (void)sig;
     unlock_requested = 1;
@@ -1329,6 +1466,10 @@ int main(int argc, char **argv) {
         int hold = argc > 3 && !strcmp(argv[3], "hold");
         return run_explicit_sync(drm_node, hold);
     }
+    if (!strcmp(mode, "color-repr")) {
+        int hold = argc > 2 && !strcmp(argv[2], "hold");
+        return run_color_repr(hold);
+    }
     if (!strcmp(mode, "vkey")) {
         uint32_t code = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 30;
         int hold = argc > 3 && !strcmp(argv[3], "hold");
@@ -1364,7 +1505,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "win")) {
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
-                   argc > 3 && !strcmp(argv[3], "ssd"));
+                   argc > 3 && !strcmp(argv[3], "ssd"), argc > 3 && !strcmp(argv[3], "inhibit"));
     } else if (!strcmp(mode, "lock")) {
         drag_on_click = argc > 2 && !strcmp(argv[2], "drag-on-click");
         struct sigaction sa = {0};
@@ -1397,11 +1538,30 @@ int main(int argc, char **argv) {
             say("unlocked");
             break;
         }
-        if (wl_display_dispatch(display) < 0) {
+        if (drop_inhibitor_requested && shortcuts_inhibitor) {
+            drop_inhibitor_requested = 0;
+            zwp_keyboard_shortcuts_inhibitor_v1_destroy(shortcuts_inhibitor);
+            shortcuts_inhibitor = NULL;
+            wl_display_roundtrip(display);
+            say("inhibitor destroyed");
+        }
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) {
+                goto done;
+            }
+        }
+        wl_display_flush(display);
+        struct pollfd pfd = {.fd = wl_display_get_fd(display), .events = POLLIN};
+        if (poll(&pfd, 1, -1) < 0) {
+            wl_display_cancel_read(display);
             if (errno == EINTR) continue;
             break;
         }
+        if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) {
+            break;
+        }
     }
+done:
     say("disconnected");
     return 0;
 }
