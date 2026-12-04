@@ -31,3 +31,6 @@ bool update_layer_surface_fades(BiomeOutput *output);
 // its in-flight fades. Called when the output is disabled or destroyed (the
 // latter before it is freed, or a surface would dangle on it).
 void layer_shell_close_output_surfaces(BiomeOutput *output);
+
+// Destroys active scanout fades (textures/swapchains tied to the old renderer/allocator).
+void layer_shell_cancel_scanout_fades(BiomeServer *server);

@@ -59,6 +59,18 @@ static void handle_request_close(wl_listener *listener, void *data) {
     close_toplevel(wrapper->toplevel);
 }
 
+static wlr_scene *create_capture_scene(BiomeServer *server, BiomeToplevel *toplevel) {
+    wlr_scene *scene = wlr_scene_create();
+    scene->restack_xwayland_surfaces = false;
+    if (toplevel->type == BiomeToplevelType::Xdg) {
+        wlr_scene_xdg_surface_create(&scene->tree, toplevel->xdg_toplevel->base);
+    } else if (wlr_surface *surface = toplevel_surface(toplevel)) {
+        wlr_scene_surface_create(&scene->tree, surface);
+    }
+    wlr_scene_node_set_enabled(&scene->tree.node, !server->session_locked);
+    return scene;
+}
+
 static void handle_capture_request(wl_listener *listener, void *data) {
     (void)listener;
     auto *request = static_cast<wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *>(data);
@@ -140,15 +152,7 @@ void foreign_toplevel_create(BiomeToplevel *toplevel) {
         wrapper->ext_handle =
             wlr_ext_foreign_toplevel_handle_v1_create(server->ftl.ext_list, &ext_state);
         wrapper->ext_handle->data = wrapper;
-
-        wrapper->capture_scene = wlr_scene_create();
-        wrapper->capture_scene->restack_xwayland_surfaces = false;
-        if (toplevel->type == BiomeToplevelType::Xdg) {
-            wlr_scene_xdg_surface_create(&wrapper->capture_scene->tree, toplevel->xdg_toplevel->base);
-        } else {
-            wlr_scene_surface_create(&wrapper->capture_scene->tree, toplevel_surface(toplevel));
-        }
-        wlr_scene_node_set_enabled(&wrapper->capture_scene->tree.node, !server->session_locked);
+        wrapper->capture_scene = create_capture_scene(server, toplevel);
     }
 
     if (server->window_workspaces_changed != nullptr) {
@@ -162,6 +166,23 @@ void foreign_toplevel_set_capture_blank(BiomeServer *server, bool blank) {
         if (toplevel->foreign_toplevel != nullptr && toplevel->foreign_toplevel->capture_scene != nullptr) {
             wlr_scene_node_set_enabled(&toplevel->foreign_toplevel->capture_scene->tree.node, !blank);
         }
+    }
+}
+
+void foreign_toplevel_reset_capture_sources(BiomeServer *server) {
+    BiomeToplevel *toplevel;
+    wl_list_for_each(toplevel, &server->toplevels, link) {
+        BiomeForeignToplevel *wrapper = toplevel->foreign_toplevel;
+        if (wrapper == nullptr || wrapper->capture_source == nullptr) {
+            continue;
+        }
+        // Destroying capture_scene triggers scene_node_source's node_destroy,
+        // releasing its private output's old allocator/renderer references.
+        if (wrapper->capture_scene != nullptr) {
+            wlr_scene_node_destroy(&wrapper->capture_scene->tree.node);
+        }
+        wrapper->capture_source = nullptr;
+        wrapper->capture_scene = create_capture_scene(server, toplevel);
     }
 }
 

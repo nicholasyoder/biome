@@ -22,6 +22,30 @@ calls them in reverse init order, except that the backend goes first (its
 on any listener left on a destroyed object, so a new listener needs its removal
 in that module's `X_finish()`. `tests/integration/` covers teardown headless.
 
+## GPU reset recovery & log rate-limiting (`core/renderer.cpp`, `core/log.cpp`)
+
+`renderer_recovery_init()` listens on `renderer->events.lost` and defers
+recovery to an idle callback (the signal fires mid-pass inside the dead
+renderer). On recovery, Biome creates a fresh renderer and allocator (retrying
+with exponential backoff up to 5 s if the GPU is still resetting), cancels
+in-flight scanout fades (whose swapchains and textures belong to the old
+allocator/renderer), moves the `lost` listener, re-binds `wlr_compositor` and
+every `wlr_output`, and resets per-toplevel `ext-image-copy-capture` sources
+(whose internal `scene_node_source` holds a private `wlr_output` pointing at
+the old allocator/renderer) before destroying the old allocator and renderer.
+
+- **Re-uploading compositor buffers:** `wlr_scene` drops its lock on CPU-backed
+  `QtBuffer`s immediately after texture upload, and destroying the old renderer
+  evicts those textures (and output cursor textures). After teardown of the old
+  renderer, Biome re-renders all window decorations and an open switcher,
+  dismisses transient overlays (window menu, snap preview, touch-identify),
+  re-applies the active xcursor, and schedules a frame on every enabled output.
+- **Log rate-limiting:** `core/log.cpp` installs a custom `wlr_log` callback
+  (`ContextLostLogLimiter`) that allows a short burst (5 lines per 5 s window)
+  of `GL_CONTEXT_LOST` / `EGL_CONTEXT_LOST` / `VK_ERROR_DEVICE_LOST` /
+  `GPU reset (` messages, then suppresses further lines and prints a summary
+  count when the window expires, on recovery, or at shutdown.
+
 ## Config sources (`core/config.{h,cpp}`)
 
 `/etc/biome/conf.d/*.conf` (filename order), then `~/.config/Biome/Biome.conf`;

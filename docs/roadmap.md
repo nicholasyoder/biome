@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **GPU reset recovery (`renderer->events.lost`).** A VRAM-exhaustion ring
-  reset (local LLM, 2026-12-03) left Biome rendering into a dead GLES2 context
-  and the session frozen. On `lost`, recreate the renderer and allocator,
-  re-init outputs and the scene renderer, then destroy the old ones, as sway
-  does. Rate-limit `GL_CONTEXT_LOST` logging (62 MB `biome.log` in minutes).
 - **Lock, overlay & untrusted-input hardening** ([detail](security-hardening.md#lock-and-input-hardening)).
   Reject `request_start_drag` while locked; reject new per-toplevel capture
   requests and revoke active capture sources on lock; suppress non-VT global

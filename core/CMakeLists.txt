@@ -10,6 +10,10 @@ pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 
 add_executable(biome
     main.cpp
+    log.h
+    log.cpp
+    renderer.h
+    renderer.cpp
     server.h
     layers.h
     layers.cpp

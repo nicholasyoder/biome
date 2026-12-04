@@ -204,6 +204,16 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
     }
 }
 
+void rerender_all_decorations(BiomeServer *server) {
+    BiomeToplevel *toplevel;
+    wl_list_for_each(toplevel, &server->toplevels, link) {
+        toplevel->decoration_rendered_once = false;
+        if (toplevel->placed) {
+            render_toplevel_decoration(toplevel);
+        }
+    }
+}
+
 void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name,
                              const QColor &accent) {
     // Content stays put: remember where each window's content sits, restyle,

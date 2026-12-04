@@ -311,6 +311,15 @@ struct BiomeSecurity {
     wlr_security_context_manager_v1 *manager = nullptr;
 };
 
+// core/renderer.cpp: GPU reset recovery (renderer->events.lost).
+struct BiomeRenderer {
+    BiomeServer *server = nullptr;
+    wl_listener lost = {};
+    wl_event_source *recreate_idle = nullptr;
+    wl_event_source *retry_timer = nullptr;
+    int retry_count = 0;
+};
+
 #define BIOME_LISTENER_STRUCT(T) \
     static_assert(std::is_standard_layout_v<T>, #T " holds listeners, so must be standard-layout")
 BIOME_LISTENER_STRUCT(BiomeXdgShell);
@@ -329,6 +338,7 @@ BIOME_LISTENER_STRUCT(BiomeSessionLock);
 BIOME_LISTENER_STRUCT(BiomeActivation);
 BIOME_LISTENER_STRUCT(BiomeIdle);
 BIOME_LISTENER_STRUCT(BiomeExtWorkspace);
+BIOME_LISTENER_STRUCT(BiomeRenderer);
 #undef BIOME_LISTENER_STRUCT
 
 struct BiomeServer {
@@ -337,6 +347,7 @@ struct BiomeServer {
     wlr_session *session = nullptr; // null unless on a real DRM session
     wlr_renderer *renderer = nullptr;
     wlr_allocator *allocator = nullptr;
+    wlr_compositor *compositor = nullptr;
     wlr_linux_dmabuf_v1 *linux_dmabuf = nullptr; // null if the renderer can't import dmabufs
     wlr_data_control_manager_v1 *wlr_data_control = nullptr;
     wlr_ext_data_control_manager_v1 *ext_data_control = nullptr;
@@ -401,6 +412,7 @@ struct BiomeServer {
     BiomeIdle idle;
     BiomeExtWorkspace ext_workspace;
     BiomeSecurity security;
+    BiomeRenderer renderer_recovery;
     BiomeSwitcher switcher;
     struct BiomeKeys *keys = nullptr; // core/keybindings.cpp
     struct BiomeWindowMenu *window_menu = nullptr; // desktop/window_menu.cpp

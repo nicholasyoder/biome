@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Recover automatically from GPU resets by recreating the renderer, allocator, and outputs instead of freezing the session, and rate-limit repeated GPU context-lost log floods
   - Add `security-context-v1` and privileged Wayland global filtering so sandboxed apps (Flatpak, Snap) and Xwayland cannot access screen capture, clipboard snooping, synthetic input, or shell-control protocols
 
 * Release 0.5.0 - 2026-12-02

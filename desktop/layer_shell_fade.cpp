@@ -65,6 +65,13 @@ void scanout_fade_destroy(BiomeScanoutFade *fade) {
     delete fade;
 }
 
+void layer_shell_cancel_scanout_fades(BiomeServer *server) {
+    BiomeScanoutFade *fade, *tmp;
+    wl_list_for_each_safe(fade, tmp, &server->layer.scanout_fading, link) {
+        scanout_fade_destroy(fade);
+    }
+}
+
 // Renders `texture` faithfully - preserving its own per-pixel alpha rather
 // than flattening it against the destination - into a fresh ARGB8888
 // buffer and imports the result as an independent texture. Used to freeze
