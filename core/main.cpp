@@ -196,15 +196,24 @@ int main(int argc, char *argv[]) {
         wlr_log(WLR_ERROR, "failed to create wl_shm");
         return 1;
     }
+    int renderer_drm_fd = wlr_renderer_get_drm_fd(server.renderer);
     // Same check wlr_renderer_init_wl_display uses; created here instead so
     // the scene can get it for per-surface scanout feedback.
     if (wlr_renderer_get_texture_formats(server.renderer, WLR_BUFFER_CAP_DMABUF) != nullptr &&
-        wlr_renderer_get_drm_fd(server.renderer) >= 0) {
+        renderer_drm_fd >= 0) {
         server.linux_dmabuf =
             wlr_linux_dmabuf_v1_create_with_renderer(server.display, 4, server.renderer);
         if (server.linux_dmabuf == nullptr) {
             wlr_log(WLR_ERROR, "failed to create linux-dmabuf-v1");
             return 1;
+        }
+    }
+    // wlr_scene and wlr_cursor wire acquire/release timelines automatically;
+    // wlroots dups drm_fd and tears the manager down on display destroy.
+    if (renderer_drm_fd >= 0 && server.renderer->features.timeline &&
+        server.backend->features.timeline) {
+        if (wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, renderer_drm_fd) != nullptr) {
+            wlr_log(WLR_INFO, "Explicit sync (linux-drm-syncobj-v1) enabled");
         }
     }
 

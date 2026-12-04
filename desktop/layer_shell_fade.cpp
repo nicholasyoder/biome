@@ -57,6 +57,7 @@ void scanout_fade_destroy(BiomeScanoutFade *fade) {
     }
     wlr_scene_node_destroy(&fade->scene_buffer->node);
     wlr_texture_destroy(fade->snapshot_texture);
+    wlr_drm_syncobj_timeline_unref(fade->snapshot_wait_timeline);
     if (fade->frozen_client_texture != nullptr) {
         wlr_texture_destroy(fade->frozen_client_texture);
     }
@@ -86,7 +87,8 @@ void layer_shell_cancel_scanout_fades(BiomeServer *server) {
 // memory in a reused buffer slot.
 //
 // Returns nullptr on any failure (fade-out falls back to no dim content).
-static wlr_texture *capture_frozen_client_texture(BiomeServer *server, wlr_texture *texture, int width, int height) {
+static wlr_texture *capture_frozen_client_texture(BiomeServer *server, wlr_surface *surface, int width, int height) {
+    wlr_texture *texture = surface != nullptr ? wlr_surface_get_texture(surface) : nullptr;
     if (texture == nullptr) {
         return nullptr;
     }
@@ -122,6 +124,12 @@ static wlr_texture *capture_frozen_client_texture(BiomeServer *server, wlr_textu
     copy_options.texture = texture;
     copy_options.dst_box.width = width;
     copy_options.dst_box.height = height;
+    if (server->renderer->features.timeline) {
+        if (auto *sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface)) {
+            copy_options.wait_timeline = sync->acquire_timeline;
+            copy_options.wait_point = sync->acquire_point;
+        }
+    }
     wlr_render_pass_add_texture(pass, &copy_options);
 
     if (!wlr_render_pass_submit(pass)) {
@@ -152,23 +160,36 @@ void scanout_fade_render_tick(BiomeScanoutFade *fade, float fraction) {
         return;
     }
 
+    BiomeServer *server = fade->output->server;
     // Base layer: the pre-overlay desktop, fully opaque.
     wlr_render_texture_options snapshot_options = {};
     snapshot_options.texture = fade->snapshot_texture;
+    if (server->renderer->features.timeline) {
+        snapshot_options.wait_timeline = fade->snapshot_wait_timeline;
+        snapshot_options.wait_point = fade->snapshot_wait_point;
+    }
     wlr_render_pass_add_texture(pass, &snapshot_options);
 
     // Dim content on top, scaled by fraction. Live lookup during fade-in;
     // the frozen copy during fade-out, since the live surface/texture can
     // be destroyed by wlroots at any point after unmap.
+    wlr_surface *live_surface = fade->frozen_client_texture == nullptr && fade->wrapper != nullptr
+        ? fade->wrapper->layer_surface->surface : nullptr;
     wlr_texture *client_texture = fade->frozen_client_texture != nullptr
         ? fade->frozen_client_texture
-        : (fade->wrapper != nullptr ? wlr_surface_get_texture(fade->wrapper->layer_surface->surface) : nullptr);
+        : (live_surface != nullptr ? wlr_surface_get_texture(live_surface) : nullptr);
     if (client_texture != nullptr) {
         wlr_render_texture_options client_options = {};
         client_options.texture = client_texture;
         client_options.dst_box.width = fade->buffer_width;
         client_options.dst_box.height = fade->buffer_height;
         client_options.alpha = &fraction;
+        if (server->renderer->features.timeline && live_surface != nullptr) {
+            if (auto *sync = wlr_linux_drm_syncobj_v1_get_surface_state(live_surface)) {
+                client_options.wait_timeline = sync->acquire_timeline;
+                client_options.wait_point = sync->acquire_point;
+            }
+        }
         wlr_render_pass_add_texture(pass, &client_options);
     }
 
@@ -192,7 +213,13 @@ void scanout_fade_render_tick(BiomeScanoutFade *fade, float fraction) {
 // build_state() could take the direct-scanout branch instead of rendering
 // into our swapchain at all. Returns nullptr on any allocation/format
 // failure - callers must not assume it succeeded.
-static wlr_texture *capture_background_snapshot(BiomeScanoutFade *fade) {
+struct CapturedSnapshot {
+    wlr_texture *texture = nullptr;
+    wlr_drm_syncobj_timeline *wait_timeline = nullptr;
+    uint64_t wait_point = 0;
+};
+
+static CapturedSnapshot capture_background_snapshot(BiomeScanoutFade *fade) {
     // fade->scene_buffer doesn't exist yet on the very first (map-time)
     // call. On a fade-out re-capture it's the currently-visible overlay -
     // showing our own last-rendered tick - and must be hidden for this
@@ -219,23 +246,32 @@ static wlr_texture *capture_background_snapshot(BiomeScanoutFade *fade) {
     }
 
     wlr_buffer *snapshot_buffer = nullptr;
+    wlr_drm_syncobj_timeline *wait_timeline = nullptr;
+    uint64_t wait_point = 0;
     if (built) {
-        // Take our own reference before wlr_output_state_finish() drops
-        // build_state's own lock on state.buffer - reversing this order is
-        // a use-after-free.
+        // Take our own references before wlr_output_state_finish() drops them.
         snapshot_buffer = wlr_buffer_lock(state.buffer);
+        if (state.wait_timeline != nullptr) {
+            wait_timeline = wlr_drm_syncobj_timeline_ref(state.wait_timeline);
+            wait_point = state.wait_point;
+        }
     }
     wlr_output_state_finish(&state);
 
     if (snapshot_buffer == nullptr) {
-        return nullptr;
+        wlr_drm_syncobj_timeline_unref(wait_timeline);
+        return {};
     }
 
     wlr_texture *texture = wlr_texture_from_buffer(fade->output->server->renderer, snapshot_buffer);
     // wlr_texture_from_buffer() locks the buffer itself if it still needs
     // it, so dropping our reference immediately is safe.
     wlr_buffer_unlock(snapshot_buffer);
-    return texture;
+    if (texture == nullptr) {
+        wlr_drm_syncobj_timeline_unref(wait_timeline);
+        return {};
+    }
+    return {texture, wait_timeline, wait_point};
 }
 
 // Starts the ScanoutSnapshot fade for a newly-mapped surface: disables the
@@ -282,7 +318,10 @@ BiomeScanoutFade *scanout_fade_create(BiomeLayerSurface *wrapper) {
     }
 
     // Node already disabled above so it contributes nothing to this capture.
-    fade->snapshot_texture = capture_background_snapshot(fade);
+    CapturedSnapshot snapshot = capture_background_snapshot(fade);
+    fade->snapshot_texture = snapshot.texture;
+    fade->snapshot_wait_timeline = snapshot.wait_timeline;
+    fade->snapshot_wait_point = snapshot.wait_point;
     if (fade->snapshot_texture == nullptr) {
         wlr_log(WLR_ERROR, "Biome: failed to capture pre-overlay snapshot for '%s', skipping scanout fade",
             wrapper->layer_surface->namespace_);
@@ -340,19 +379,22 @@ void scanout_fade_start_fade_out(BiomeScanoutFade *fade) {
     // Freeze the client's content before nulling wrapper below - see
     // frozen_client_texture's comment for why a live lookup can't be
     // trusted for the rest of the fade-out.
-    wlr_texture *live_texture = fade->wrapper != nullptr
-        ? wlr_surface_get_texture(fade->wrapper->layer_surface->surface) : nullptr;
+    wlr_surface *live_surface = fade->wrapper != nullptr
+        ? fade->wrapper->layer_surface->surface : nullptr;
     fade->frozen_client_texture = capture_frozen_client_texture(
-        fade->output->server, live_texture, fade->buffer_width, fade->buffer_height);
+        fade->output->server, live_surface, fade->buffer_width, fade->buffer_height);
 
     // Re-capture the background right as the reveal begins rather than
     // trusting the one taken at map time - see snapshot_texture's comment.
     // Falls back to the map-time capture on failure rather than leaving
     // nothing to show.
-    wlr_texture *fresh_snapshot = capture_background_snapshot(fade);
-    if (fresh_snapshot != nullptr) {
+    CapturedSnapshot fresh_snapshot = capture_background_snapshot(fade);
+    if (fresh_snapshot.texture != nullptr) {
         wlr_texture_destroy(fade->snapshot_texture);
-        fade->snapshot_texture = fresh_snapshot;
+        wlr_drm_syncobj_timeline_unref(fade->snapshot_wait_timeline);
+        fade->snapshot_texture = fresh_snapshot.texture;
+        fade->snapshot_wait_timeline = fresh_snapshot.wait_timeline;
+        fade->snapshot_wait_point = fresh_snapshot.wait_point;
     }
 
     fade->phase = ScanoutFadePhase::Out;
