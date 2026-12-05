@@ -143,3 +143,7 @@ session logs or design discussion.
   path), persisted per-app decisions, and would back `ConfigureShortcuts`
   (currently "not supported"). Open question: whether Biome or Forest owns
   the UI, given the decoupling goal.
+- **Realtime scheduling via RealtimeKit.** The direct `SCHED_RR` request is
+  refused without `CAP_SYS_NICE` or an `rtprio` limit, so fall back to asking
+  `rtkit` over D-Bus. First check that its required CPU-time cap
+  (`RLIMIT_RTTIME`) can't kill a busy compositor or leak into child processes.
