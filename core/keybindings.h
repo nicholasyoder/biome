@@ -28,9 +28,10 @@ struct BiomeKeybinding {
 };
 
 // Every key press. keyboard/keycode identify the physical key for the
-// matching release; sym is translated, level0 unshifted.
+// matching release; sym is translated, level0 unshifted, fallback a Latin
+// fallback for non-Latin layouts (or NoSymbol).
 bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
-    xkb_keysym_t sym, xkb_keysym_t level0, uint32_t modifiers);
+    xkb_keysym_t sym, xkb_keysym_t level0, xkb_keysym_t fallback, uint32_t modifiers);
 
 // Fires the release of every binding still held on a keyboard being removed.
 void release_keyboard_bindings(BiomeServer *server, wlr_keyboard *keyboard);
@@ -44,9 +45,6 @@ bool handle_key_release(BiomeServer *server, wlr_keyboard *keyboard, uint32_t ke
 // swallowed this press. True to swallow the event.
 bool handle_modifier_tap(BiomeServer *server, xkb_keysym_t sym, uint32_t modifiers, bool pressed,
     bool consumed);
-
-// Swallows a Tab release while the switcher is up, matching its swallowed press.
-bool handle_switcher_key_release(BiomeServer *server, xkb_keysym_t sym);
 
 // Portal bindings, keyed by owner (the session handle path). Built-ins win a
 // collision. release runs when the key comes up (right after invoke for a

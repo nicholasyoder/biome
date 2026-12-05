@@ -117,6 +117,7 @@ void teardown(BiomeServer &server) {
     decoration_finish(&server);
     xdg_shell_finish(&server);
     window_menu_finish(&server);
+    switcher_finish(&server);
     xdg_activation_finish(&server);
     ext_workspace_finish(&server);
     foreign_toplevel_finish(&server);

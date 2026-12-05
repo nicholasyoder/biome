@@ -8,8 +8,9 @@
 
 #include "desktop/toplevel.h"
 
-// Creates the hidden panel/highlight scene nodes. Called once at startup.
+// Creates the hidden panel/highlight scene nodes and delay timer.
 void switcher_init(BiomeServer *server);
+void switcher_finish(BiomeServer *server);
 
 // Alt+Tab press: opens the switcher on the active workspace's windows, or
 // moves the selection if already open.

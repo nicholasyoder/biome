@@ -49,10 +49,12 @@ enum class SnapZone {
 // first Tab of an Alt-hold.
 struct BiomeSwitcher {
     bool active = false;
+    bool overlay_visible = false;
     std::vector<BiomeToplevel *> order;
     int index = 0;
     wlr_scene_buffer *panel = nullptr;
     wlr_scene_buffer *highlight = nullptr;
+    wl_event_source *show_timer = nullptr;
 };
 
 // desktop/xdg_shell.cpp: xdg-shell, xdg-decoration and KDE server-decoration.
@@ -209,6 +211,9 @@ struct BiomeInput {
     wl_list keyboards = {};
     wl_list pointers = {}; // BiomePointerDevice (physical pointers, for live touchpad reload)
     TouchpadConfig touchpad_config;
+    // WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2 synced across physical keyboards.
+    uint32_t shared_locks = 0;
+    bool syncing_locks = false;
 };
 
 // core/touch.cpp. A point lands natively on a surface that binds wl_touch;
@@ -471,6 +476,7 @@ struct BiomeKeyboard {
     wl_list link = {};
     BiomeServer *server = nullptr;
     wlr_keyboard *wlr = nullptr;
+    bool is_virtual = false;
 
     wl_listener modifiers = {};
     wl_listener key = {};

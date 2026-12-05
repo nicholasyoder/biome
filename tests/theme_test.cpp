@@ -55,6 +55,40 @@ int main(int argc, char **argv) {
             "builtin unmaximized metrics > 0");
         expect(max.left == 0 && max.right == 0 && max.bottom == 0 && max.top > 0,
             "builtin maximized metrics drop borders");
+
+        // 6 px invisible outside resize border ring around unmaximized decorations only.
+        using biome_decoration::Region;
+        constexpr int cw = 300, ch = 200;
+        constexpr int b = biome_decoration::kOutsideResizeBorder;
+        expect(b == 6, "outside resize border is 6 px");
+        frame->setMaximizedState(false);
+        frame->layoutFor(cw, ch);
+        const int fw = frame->width(), fh = frame->height();
+        expect(frame->hitTest(fw / 2, -1, cw, ch, false) == Region::ResizeN, "1 px above frame -> ResizeN");
+        expect(frame->hitTest(fw / 2, -b, cw, ch, false) == Region::ResizeN, "6 px above frame -> ResizeN");
+        expect(frame->hitTest(fw / 2, -b - 1, cw, ch, false) == Region::None, "7 px above frame -> None");
+        expect(frame->hitTest(fw / 2, fh, cw, ch, false) == Region::ResizeS, "1 px below frame -> ResizeS");
+        expect(frame->hitTest(fw / 2, fh + b - 1, cw, ch, false) == Region::ResizeS, "6 px below frame -> ResizeS");
+        expect(frame->hitTest(fw / 2, fh + b, cw, ch, false) == Region::None, "7 px below frame -> None");
+        expect(frame->hitTest(-1, fh / 2, cw, ch, false) == Region::ResizeW, "1 px left of frame -> ResizeW");
+        expect(frame->hitTest(-b, fh / 2, cw, ch, false) == Region::ResizeW, "6 px left of frame -> ResizeW");
+        expect(frame->hitTest(-b - 1, fh / 2, cw, ch, false) == Region::None, "7 px left of frame -> None");
+        expect(frame->hitTest(fw, fh / 2, cw, ch, false) == Region::ResizeE, "1 px right of frame -> ResizeE");
+        expect(frame->hitTest(fw + b - 1, fh / 2, cw, ch, false) == Region::ResizeE, "6 px right of frame -> ResizeE");
+        expect(frame->hitTest(fw + b, fh / 2, cw, ch, false) == Region::None, "7 px right of frame -> None");
+        expect(frame->hitTest(-b, -b, cw, ch, false) == Region::ResizeNW, "outside NW corner -> ResizeNW");
+        expect(frame->hitTest(fw + b - 1, -b, cw, ch, false) == Region::ResizeNE, "outside NE corner -> ResizeNE");
+        expect(frame->hitTest(-b, fh + b - 1, cw, ch, false) == Region::ResizeSW, "outside SW corner -> ResizeSW");
+        expect(frame->hitTest(fw + b - 1, fh + b - 1, cw, ch, false) == Region::ResizeSE, "outside SE corner -> ResizeSE");
+
+        // Maximized windows have no outside resize ring.
+        frame->setMaximizedState(true);
+        frame->layoutFor(cw, ch);
+        const int mw = frame->width(), mh = frame->height();
+        expect(frame->hitTest(mw / 2, -1, cw, ch, true) == Region::None, "maximized above -> None");
+        expect(frame->hitTest(-1, mh / 2, cw, ch, true) == Region::None, "maximized left -> None");
+        expect(frame->hitTest(mw, mh / 2, cw, ch, true) == Region::None, "maximized right -> None");
+        expect(frame->hitTest(mw / 2, mh, cw, ch, true) == Region::None, "maximized below -> None");
     }
 
     // Theme with shared.css and [Palette] but no biome.css counts as unusable -> builtin fallback.

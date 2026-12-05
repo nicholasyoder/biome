@@ -75,18 +75,78 @@ void input_finish(BiomeServer *server) {
     wl_list_remove(&server->input.start_drag.link);
 }
 
+constexpr uint32_t kSharedLockMask = WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2;
+
+static uint32_t keyboard_locked_bits(const wlr_keyboard *kb) {
+    uint32_t bits = 0;
+    for (size_t i = 0; i < WLR_MODIFIER_COUNT; ++i) {
+        const uint32_t bit = 1u << i;
+        if ((bit & kSharedLockMask) != 0 && kb->mod_indexes[i] != XKB_MOD_INVALID &&
+                (kb->modifiers.locked & (1u << kb->mod_indexes[i])) != 0) {
+            bits |= bit;
+        }
+    }
+    return bits;
+}
+
+static xkb_mod_mask_t xkb_locked_with_shared(const wlr_keyboard *kb, uint32_t shared_locks) {
+    xkb_mod_mask_t locked = kb->modifiers.locked;
+    for (size_t i = 0; i < WLR_MODIFIER_COUNT; ++i) {
+        const uint32_t bit = 1u << i;
+        if ((bit & kSharedLockMask) == 0 || kb->mod_indexes[i] == XKB_MOD_INVALID) {
+            continue;
+        }
+        const xkb_mod_mask_t xkb_bit = 1u << kb->mod_indexes[i];
+        if ((shared_locks & bit) != 0) {
+            locked |= xkb_bit;
+        } else {
+            locked &= ~xkb_bit;
+        }
+    }
+    return locked;
+}
+
+static void sync_physical_keyboard_locks(BiomeServer *server, BiomeKeyboard *source) {
+    const uint32_t locks = keyboard_locked_bits(source->wlr);
+    if (locks == server->input.shared_locks) {
+        return;
+    }
+    server->input.shared_locks = locks;
+    server->input.syncing_locks = true;
+    BiomeKeyboard *other;
+    wl_list_for_each(other, &server->input.keyboards, link) {
+        if (other == source || other->is_virtual || other->wlr->xkb_state == nullptr) {
+            continue;
+        }
+        const xkb_mod_mask_t target = xkb_locked_with_shared(other->wlr, locks);
+        if (target != other->wlr->modifiers.locked) {
+            wlr_keyboard_notify_modifiers(other->wlr,
+                other->wlr->modifiers.depressed, other->wlr->modifiers.latched,
+                target, other->wlr->modifiers.group);
+        }
+    }
+    server->input.syncing_locks = false;
+}
+
 static void keyboard_handle_modifiers(wl_listener *listener, void *data) {
     (void)data;
     BiomeKeyboard *keyboard = wl_container_of(listener, keyboard, modifiers);
+    BiomeServer *server = keyboard->server;
+    if (server->input.syncing_locks) {
+        return;
+    }
+    if (!keyboard->is_virtual) {
+        sync_physical_keyboard_locks(server, keyboard);
+    }
     // A seat can only have one active keyboard - a Wayland protocol
     // limitation, not wlroots - so every connected keyboard is assigned to
     // the same seat, swapping out the underlying wlr_keyboard transparently.
-    wlr_seat_set_keyboard(keyboard->server->seat, keyboard->wlr);
-    wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
+    wlr_seat_set_keyboard(server->seat, keyboard->wlr);
+    wlr_seat_keyboard_notify_modifiers(server->seat,
         &keyboard->wlr->modifiers);
 
     if (!(wlr_keyboard_get_modifiers(keyboard->wlr) & WLR_MODIFIER_ALT)) {
-        switcher_commit(keyboard->server);
+        switcher_commit(server);
     }
 }
 
@@ -102,11 +162,12 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     const xkb_keysym_t *syms = nullptr;
     int nsyms = 0;
     xkb_keysym_t level0 = XKB_KEY_NoSymbol;
+    xkb_layout_index_t active_layout = 0;
     if (keyboard->wlr->xkb_state != nullptr && keyboard->wlr->keymap != nullptr) {
         nsyms = xkb_state_key_get_syms(keyboard->wlr->xkb_state, keycode, &syms);
         const xkb_keysym_t *base;
-        const xkb_layout_index_t layout = xkb_state_key_get_layout(keyboard->wlr->xkb_state, keycode);
-        if (xkb_keymap_key_get_syms_by_level(keyboard->wlr->keymap, keycode, layout, 0, &base) > 0) {
+        active_layout = xkb_state_key_get_layout(keyboard->wlr->xkb_state, keycode);
+        if (xkb_keymap_key_get_syms_by_level(keyboard->wlr->keymap, keycode, active_layout, 0, &base) > 0) {
             level0 = base[0];
         }
     }
@@ -141,7 +202,9 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     bool handled = false;
     if (pressed) {
         for (int i = 0; i < nsyms; i++) {
-            handled |= handle_key_press(server, keyboard->wlr, event->keycode, syms[i], level0, modifiers);
+            const xkb_keysym_t fallback = latin_fallback_keysym(
+                keyboard->wlr->keymap, active_layout, event->keycode, syms[i], level0);
+            handled |= handle_key_press(server, keyboard->wlr, event->keycode, syms[i], level0, fallback, modifiers);
         }
         if (chord && !handled) {
             handled = menu_key();
@@ -156,17 +219,6 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     for (int i = 0; i < nsyms; i++) {
         if (handle_modifier_tap(server, syms[i], modifiers, pressed, consumed)) {
             handled = true;
-        }
-    }
-
-    // Tab/ISO_Left_Tab release while the switcher is up - handle_key_press()
-    // above already swallowed its press (handle_switcher_key()), but only
-    // runs on presses, so the matching release needs its own swallow here.
-    if (!pressed) {
-        for (int i = 0; i < nsyms; i++) {
-            if (handle_switcher_key_release(server, syms[i])) {
-                handled = true;
-            }
         }
     }
 
@@ -215,7 +267,7 @@ static void keyboard_handle_destroy(wl_listener *listener, void *data) {
         wlr_keyboard *fallback = nullptr;
         BiomeKeyboard *kb;
         wl_list_for_each(kb, &server->input.keyboards, link) {
-            if (wlr_input_device_get_virtual_keyboard(&kb->wlr->base) == nullptr) {
+            if (!kb->is_virtual) {
                 fallback = kb->wlr;
                 break;
             }
@@ -232,6 +284,7 @@ static void attach_keyboard(BiomeServer *server, wlr_keyboard *wlr_keyboard, boo
     auto *keyboard = static_cast<BiomeKeyboard *>(calloc(1, sizeof(BiomeKeyboard)));
     keyboard->server = server;
     keyboard->wlr = wlr_keyboard;
+    keyboard->is_virtual = is_virtual;
 
     if (!is_virtual) {
         // Default XKB keymap (e.g. layout = "us"). Virtual keyboards supply their own.
@@ -242,6 +295,13 @@ static void attach_keyboard(BiomeServer *server, wlr_keyboard *wlr_keyboard, boo
         wlr_keyboard_set_keymap(wlr_keyboard, keymap);
         xkb_keymap_unref(keymap);
         xkb_context_unref(context);
+
+        if (server->input.shared_locks != 0) {
+            const xkb_mod_mask_t target = xkb_locked_with_shared(wlr_keyboard, server->input.shared_locks);
+            wlr_keyboard_notify_modifiers(wlr_keyboard,
+                wlr_keyboard->modifiers.depressed, wlr_keyboard->modifiers.latched,
+                target, wlr_keyboard->modifiers.group);
+        }
     }
     wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
 

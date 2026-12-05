@@ -2,8 +2,28 @@
 
 #include "core/trigger.h"
 
+#include <linux/input-event-codes.h>
+
 #include <QByteArray>
 #include <QStringList>
+
+namespace {
+
+bool is_ascii_printable(xkb_keysym_t sym) {
+    const uint32_t cp = xkb_keysym_to_utf32(sym);
+    return cp >= 0x20 && cp <= 0x7e;
+}
+
+bool is_non_ascii_char(xkb_keysym_t sym) {
+    return xkb_keysym_to_utf32(sym) > 0x7e;
+}
+
+bool needs_latin_fallback(xkb_keysym_t translated, xkb_keysym_t level0) {
+    return !is_ascii_printable(translated) && !is_ascii_printable(level0)
+        && (is_non_ascii_char(translated) || is_non_ascii_char(level0));
+}
+
+} // namespace
 
 std::optional<ParsedTrigger> parse_trigger(const QString &trigger) {
     const QStringList parts = trigger.split('+');
@@ -59,14 +79,94 @@ std::optional<ParsedTrigger> parse_trigger(const QString &trigger) {
     return ParsedTrigger{modmask, xkb_keysym_to_lower(keysym)};
 }
 
+xkb_keysym_t evdev_fallback_keysym(uint32_t evdev_keycode) {
+    switch (evdev_keycode) {
+    case KEY_GRAVE: return XKB_KEY_grave;
+    case KEY_1: return XKB_KEY_1;
+    case KEY_2: return XKB_KEY_2;
+    case KEY_3: return XKB_KEY_3;
+    case KEY_4: return XKB_KEY_4;
+    case KEY_5: return XKB_KEY_5;
+    case KEY_6: return XKB_KEY_6;
+    case KEY_7: return XKB_KEY_7;
+    case KEY_8: return XKB_KEY_8;
+    case KEY_9: return XKB_KEY_9;
+    case KEY_0: return XKB_KEY_0;
+    case KEY_MINUS: return XKB_KEY_minus;
+    case KEY_EQUAL: return XKB_KEY_equal;
+    case KEY_Q: return XKB_KEY_q;
+    case KEY_W: return XKB_KEY_w;
+    case KEY_E: return XKB_KEY_e;
+    case KEY_R: return XKB_KEY_r;
+    case KEY_T: return XKB_KEY_t;
+    case KEY_Y: return XKB_KEY_y;
+    case KEY_U: return XKB_KEY_u;
+    case KEY_I: return XKB_KEY_i;
+    case KEY_O: return XKB_KEY_o;
+    case KEY_P: return XKB_KEY_p;
+    case KEY_LEFTBRACE: return XKB_KEY_bracketleft;
+    case KEY_RIGHTBRACE: return XKB_KEY_bracketright;
+    case KEY_BACKSLASH: return XKB_KEY_backslash;
+    case KEY_A: return XKB_KEY_a;
+    case KEY_S: return XKB_KEY_s;
+    case KEY_D: return XKB_KEY_d;
+    case KEY_F: return XKB_KEY_f;
+    case KEY_G: return XKB_KEY_g;
+    case KEY_H: return XKB_KEY_h;
+    case KEY_J: return XKB_KEY_j;
+    case KEY_K: return XKB_KEY_k;
+    case KEY_L: return XKB_KEY_l;
+    case KEY_SEMICOLON: return XKB_KEY_semicolon;
+    case KEY_APOSTROPHE: return XKB_KEY_apostrophe;
+    case KEY_Z: return XKB_KEY_z;
+    case KEY_X: return XKB_KEY_x;
+    case KEY_C: return XKB_KEY_c;
+    case KEY_V: return XKB_KEY_v;
+    case KEY_B: return XKB_KEY_b;
+    case KEY_N: return XKB_KEY_n;
+    case KEY_M: return XKB_KEY_m;
+    case KEY_COMMA: return XKB_KEY_comma;
+    case KEY_DOT: return XKB_KEY_period;
+    case KEY_SLASH: return XKB_KEY_slash;
+    default: return XKB_KEY_NoSymbol;
+    }
+}
+
+xkb_keysym_t latin_fallback_keysym(xkb_keymap *keymap, xkb_layout_index_t active_layout,
+        uint32_t evdev_keycode, xkb_keysym_t translated, xkb_keysym_t level0) {
+    if (!needs_latin_fallback(translated, level0)) {
+        return XKB_KEY_NoSymbol;
+    }
+    if (keymap != nullptr) {
+        const xkb_layout_index_t num_layouts = xkb_keymap_num_layouts(keymap);
+        const xkb_keycode_t xkb_keycode = evdev_keycode + 8;
+        for (xkb_layout_index_t i = 0; i < num_layouts; ++i) {
+            if (i == active_layout) {
+                continue;
+            }
+            const xkb_keysym_t *syms = nullptr;
+            if (xkb_keymap_key_get_syms_by_level(keymap, xkb_keycode, i, 0, &syms) > 0
+                    && is_ascii_printable(syms[0])) {
+                return xkb_keysym_to_lower(syms[0]);
+            }
+        }
+    }
+    return evdev_fallback_keysym(evdev_keycode);
+}
+
 bool trigger_matches(const ParsedTrigger &trigger, xkb_keysym_t translated, xkb_keysym_t level0,
-        uint32_t modifiers) {
+        uint32_t modifiers, xkb_keysym_t fallback) {
     if (trigger.keysym == XKB_KEY_NoSymbol
         || trigger.modmask != (modifiers & kMatchableModifierMask)) {
         return false;
     }
-    return trigger.keysym == xkb_keysym_to_lower(translated)
-        || trigger.keysym == xkb_keysym_to_lower(level0);
+    if (trigger.keysym == xkb_keysym_to_lower(translated)
+        || trigger.keysym == xkb_keysym_to_lower(level0)) {
+        return true;
+    }
+    return fallback != XKB_KEY_NoSymbol
+        && needs_latin_fallback(translated, level0)
+        && trigger.keysym == xkb_keysym_to_lower(fallback);
 }
 
 bool trigger_allowed(const ParsedTrigger &trigger) {

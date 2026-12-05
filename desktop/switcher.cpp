@@ -52,7 +52,7 @@ void update_highlight(BiomeServer *server, BiomeToplevel *selected) {
 
 void update_overlay(BiomeServer *server) {
     BiomeSwitcher &switcher = server->switcher;
-    if (!switcher.active) {
+    if (!switcher.active || !switcher.overlay_visible) {
         hide_overlay(server);
         return;
     }
@@ -86,11 +86,24 @@ void update_overlay(BiomeServer *server) {
     wlr_scene_node_raise_to_top(&switcher.panel->node);
 }
 
+int show_timer_fired(void *data) {
+    auto *server = static_cast<BiomeServer *>(data);
+    if (server->switcher.active) {
+        server->switcher.overlay_visible = true;
+        update_overlay(server);
+    }
+    return 0;
+}
+
 void close_switcher(BiomeServer *server) {
+    if (server->switcher.show_timer != nullptr) {
+        wl_event_source_timer_update(server->switcher.show_timer, 0);
+    }
     server->switcher.active = false;
+    server->switcher.overlay_visible = false;
     server->switcher.order.clear();
     server->switcher.index = 0;
-    update_overlay(server);
+    hide_overlay(server);
 }
 
 } // namespace
@@ -99,10 +112,20 @@ void switcher_init(BiomeServer *server) {
     // Children of the scene root: not owned by any one window.
     server->switcher.panel = wlr_scene_buffer_create(server->layers.osd, nullptr);
     server->switcher.highlight = wlr_scene_buffer_create(server->layers.osd, nullptr);
+    server->switcher.show_timer = wl_event_loop_add_timer(
+        wl_display_get_event_loop(server->display), show_timer_fired, server);
     hide_overlay(server);
 }
 
+void switcher_finish(BiomeServer *server) {
+    if (server->switcher.show_timer != nullptr) {
+        wl_event_source_remove(server->switcher.show_timer);
+        server->switcher.show_timer = nullptr;
+    }
+}
+
 void switcher_cycle(BiomeServer *server, bool reverse) {
+    constexpr int kShowDelayMs = 100;
     BiomeSwitcher &switcher = server->switcher;
     // Snapshot once per hold so the list doesn't reshuffle while cycling.
     if (!switcher.active) {
@@ -116,8 +139,26 @@ void switcher_cycle(BiomeServer *server, bool reverse) {
         if (switcher.order.empty()) {
             return;
         }
-        switcher.index = 0;
+        int count = static_cast<int>(switcher.order.size());
+        auto focused_it = server->activated_toplevel != nullptr
+            ? std::find(switcher.order.begin(), switcher.order.end(), server->activated_toplevel)
+            : switcher.order.end();
+        if (focused_it != switcher.order.end()) {
+            int focused_index = static_cast<int>(focused_it - switcher.order.begin());
+            switcher.index = (focused_index + (reverse ? -1 : 1) + count) % count;
+        } else {
+            // Nothing focused: land on the MRU window (or LRU on reverse) rather than skipping it.
+            switcher.index = reverse ? (count - 1) : 0;
+        }
         switcher.active = true;
+        switcher.overlay_visible = false;
+        if (switcher.show_timer != nullptr) {
+            wl_event_source_timer_update(switcher.show_timer, kShowDelayMs);
+        } else {
+            switcher.overlay_visible = true;
+            update_overlay(server);
+        }
+        return;
     }
     int count = static_cast<int>(switcher.order.size());
     switcher.index = (switcher.index + (reverse ? -1 : 1) + count) % count;

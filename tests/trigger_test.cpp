@@ -2,6 +2,8 @@
 
 #include "core/trigger.h"
 
+#include <linux/input-event-codes.h>
+
 #include <cstdio>
 
 namespace {
@@ -70,6 +72,87 @@ void test_modifier_tap() {
     }
 }
 
+void test_non_latin_fallback() {
+    expect(evdev_fallback_keysym(KEY_L) == XKB_KEY_l, "evdev KEY_L -> l");
+    expect(evdev_fallback_keysym(KEY_2) == XKB_KEY_2, "evdev KEY_2 -> 2");
+    expect(evdev_fallback_keysym(KEY_LEFTBRACE) == XKB_KEY_bracketleft, "evdev KEY_LEFTBRACE -> [");
+    expect(evdev_fallback_keysym(KEY_ENTER) == XKB_KEY_NoSymbol, "evdev KEY_ENTER has no fallback");
+    expect(evdev_fallback_keysym(KEY_F1) == XKB_KEY_NoSymbol, "evdev KEY_F1 has no fallback");
+
+    // Null keymap falls back to physical US-QWERTY evdev mapping for non-Latin chars only.
+    expect(latin_fallback_keysym(nullptr, 0, KEY_L, XKB_KEY_Cyrillic_de, XKB_KEY_Cyrillic_de) == XKB_KEY_l,
+        "null keymap Cyrillic_de -> l");
+    expect(latin_fallback_keysym(nullptr, 0, KEY_Z, XKB_KEY_y, XKB_KEY_y) == XKB_KEY_NoSymbol,
+        "ASCII letter does not fall back");
+    expect(latin_fallback_keysym(nullptr, 0, KEY_ENTER, XKB_KEY_Return, XKB_KEY_Return) == XKB_KEY_NoSymbol,
+        "special key does not fall back");
+
+    xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    expect(ctx != nullptr, "xkb_context_new");
+    if (ctx != nullptr) {
+        auto compile = [ctx](const char *layout) {
+            xkb_rule_names names{};
+            names.layout = layout;
+            return xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        };
+
+        // Pure Russian layout: falls back to physical evdev US-QWERTY keysym.
+        if (xkb_keymap *ru = compile("ru")) {
+            const xkb_keysym_t *syms = nullptr;
+            expect(xkb_keymap_key_get_syms_by_level(ru, KEY_L + 8, 0, 0, &syms) > 0, "ru KEY_L sym");
+            expect(latin_fallback_keysym(ru, 0, KEY_L, syms[0], syms[0]) == XKB_KEY_l,
+                "pure ru KEY_L falls back to l");
+            expect(xkb_keymap_key_get_syms_by_level(ru, KEY_2 + 8, 0, 0, &syms) > 0, "ru KEY_2 sym");
+            expect(latin_fallback_keysym(ru, 0, KEY_2, syms[0], syms[0]) == XKB_KEY_NoSymbol,
+                "ru KEY_2 is already ASCII");
+            xkb_keymap_unref(ru);
+        }
+
+        // Multi-layout German + Russian: prefers primary German layout over QWERTY.
+        if (xkb_keymap *de_ru = compile("de,ru")) {
+            const xkb_keysym_t *syms = nullptr;
+            expect(xkb_keymap_key_get_syms_by_level(de_ru, KEY_Z + 8, 1, 0, &syms) > 0, "de,ru KEY_Z on ru");
+            expect(latin_fallback_keysym(de_ru, 1, KEY_Z, syms[0], syms[0]) == XKB_KEY_y,
+                "de,ru active ru KEY_Z falls back to German y");
+            expect(xkb_keymap_key_get_syms_by_level(de_ru, KEY_Y + 8, 1, 0, &syms) > 0, "de,ru KEY_Y on ru");
+            expect(latin_fallback_keysym(de_ru, 1, KEY_Y, syms[0], syms[0]) == XKB_KEY_z,
+                "de,ru active ru KEY_Y falls back to German z");
+            // When German itself is active, no fallback overrides QWERTZ letters.
+            expect(xkb_keymap_key_get_syms_by_level(de_ru, KEY_Z + 8, 0, 0, &syms) > 0, "de,ru KEY_Z on de");
+            expect(latin_fallback_keysym(de_ru, 0, KEY_Z, syms[0], syms[0]) == XKB_KEY_NoSymbol,
+                "de,ru active de KEY_Z does not fall back");
+            xkb_keymap_unref(de_ru);
+        }
+
+        // Greek layout: falls back to physical evdev US-QWERTY keysym.
+        if (xkb_keymap *gr = compile("gr")) {
+            const xkb_keysym_t *syms = nullptr;
+            expect(xkb_keymap_key_get_syms_by_level(gr, KEY_L + 8, 0, 0, &syms) > 0, "gr KEY_L sym");
+            expect(latin_fallback_keysym(gr, 0, KEY_L, syms[0], syms[0]) == XKB_KEY_l,
+                "pure gr KEY_L falls back to l");
+            xkb_keymap_unref(gr);
+        }
+        xkb_context_unref(ctx);
+    }
+
+    const auto mf = [](const char *t, xkb_keysym_t translated, xkb_keysym_t level0,
+                       uint32_t mods, xkb_keysym_t fallback) {
+        return trigger_matches(*parse_trigger(QString::fromLatin1(t)), translated, level0, mods, fallback);
+    };
+    expect(mf("LOGO+l", XKB_KEY_Cyrillic_de, XKB_KEY_Cyrillic_de, WLR_MODIFIER_LOGO, XKB_KEY_l),
+        "non-Latin matches via fallback");
+    expect(mf("LOGO+l", XKB_KEY_Cyrillic_DE, XKB_KEY_Cyrillic_de, WLR_MODIFIER_LOGO | WLR_MODIFIER_CAPS, XKB_KEY_l),
+        "non-Latin with Caps Lock matches via fallback");
+    expect(mf("CTRL+ALT+2", XKB_KEY_ecaron, XKB_KEY_ecaron, WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_2),
+        "Czech number row matches via fallback");
+    expect(mf("CTRL+Cyrillic_de", XKB_KEY_Cyrillic_de, XKB_KEY_Cyrillic_de, WLR_MODIFIER_CTRL, XKB_KEY_l),
+        "explicit non-Latin binding still matches");
+    expect(!mf("CTRL+z", XKB_KEY_y, XKB_KEY_y, WLR_MODIFIER_CTRL, XKB_KEY_z),
+        "Latin layout letter ignores fallback");
+    expect(!mf("CTRL+a", XKB_KEY_Return, XKB_KEY_Return, WLR_MODIFIER_CTRL, XKB_KEY_a),
+        "special key ignores fallback");
+}
+
 } // namespace
 
 int main() {
@@ -107,6 +190,7 @@ int main() {
     expect(allowed("LOGO"), "tap ok");
 
     test_modifier_tap();
+    test_non_latin_fallback();
 
     return failures == 0 ? 0 : 1;
 }

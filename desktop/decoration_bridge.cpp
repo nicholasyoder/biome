@@ -10,6 +10,7 @@
 #include "desktop/qt_buffer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -44,10 +45,38 @@ static wlr_scene_buffer *toplevel_strip(BiomeToplevel *toplevel, Strip strip) {
     return toplevel->decoration_strips[static_cast<int>(strip)];
 }
 
+static void update_resize_borders(BiomeToplevel *toplevel, int frame_w, int frame_h, bool active) {
+    if (!active || frame_w <= 0 || frame_h <= 0) {
+        for (wlr_scene_rect *rect : toplevel->resize_borders) {
+            if (rect != nullptr) {
+                wlr_scene_node_set_enabled(&rect->node, false);
+            }
+        }
+        return;
+    }
+    constexpr int b = biome_decoration::kOutsideResizeBorder;
+    const struct {
+        Strip strip;
+        int x, y, w, h;
+    } boxes[] = {
+        {Strip::Top, -b, -b, frame_w + 2 * b, b},
+        {Strip::Bottom, -b, frame_h, frame_w + 2 * b, b},
+        {Strip::Left, -b, 0, b, frame_h},
+        {Strip::Right, frame_w, 0, b, frame_h},
+    };
+    for (const auto &box : boxes) {
+        wlr_scene_rect *rect = toplevel->resize_borders[static_cast<int>(box.strip)];
+        wlr_scene_node_set_position(&rect->node, box.x, box.y);
+        wlr_scene_rect_set_size(rect, box.w, box.h);
+        wlr_scene_node_set_enabled(&rect->node, true);
+    }
+}
+
 static void clear_decoration_strips(BiomeToplevel *toplevel) {
     for (wlr_scene_buffer *strip : toplevel->decoration_strips) {
         wlr_scene_buffer_set_buffer(strip, nullptr);
     }
+    update_resize_borders(toplevel, 0, 0, false);
 }
 
 static void decoration_rescale_idle(void *data) {
@@ -75,6 +104,11 @@ static void handle_decoration_outputs_update(wl_listener *listener, void *data) 
 
 void create_toplevel_decoration(BiomeToplevel *toplevel) {
     toplevel->decoration_frame = biome_decoration::create_decoration_frame();
+    static constexpr float kTransparent[4] = {0.f, 0.f, 0.f, 0.f};
+    for (wlr_scene_rect *&rect : toplevel->resize_borders) {
+        rect = wlr_scene_rect_create(toplevel->scene_tree, 0, 0, kTransparent);
+        wlr_scene_node_set_enabled(&rect->node, false);
+    }
     for (wlr_scene_buffer *&strip : toplevel->decoration_strips) {
         strip = wlr_scene_buffer_create(toplevel->scene_tree, nullptr);
     }
@@ -183,6 +217,10 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
         }
     }
 
+    if (!frame_same) {
+        update_resize_borders(toplevel, widget->width(), widget->height(), !render_maximized);
+    }
+
     toplevel->decoration_rendered_once = true;
     toplevel->last_decoration_width = width;
     toplevel->last_decoration_height = height;
@@ -246,21 +284,29 @@ void reload_decoration_theme(BiomeServer *server, const QString &dir, const QStr
 
 BiomeToplevel *decoration_toplevel_at_node(
         wlr_scene_node *node, double sx, double sy, biome_decoration::Region *out_region) {
-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+    if (node == nullptr || (node->type != WLR_SCENE_NODE_BUFFER && node->type != WLR_SCENE_NODE_RECT)) {
         return nullptr;
     }
-    // Strips are direct children of scene_tree, whose data is the toplevel.
+    // Strips and outside resize rects are direct children of scene_tree, whose data is the toplevel.
     wlr_scene_tree *tree = node->parent;
     BiomeToplevel *toplevel = tree ? static_cast<BiomeToplevel *>(tree->node.data) : nullptr;
     if (toplevel == nullptr || toplevel->scene_tree != tree) {
         return nullptr;
     }
-    wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
-    if (std::find(std::begin(toplevel->decoration_strips), std::end(toplevel->decoration_strips), scene_buffer)
-            == std::end(toplevel->decoration_strips)) {
-        return nullptr;
+    if (node->type == WLR_SCENE_NODE_BUFFER) {
+        wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
+        if (std::find(std::begin(toplevel->decoration_strips), std::end(toplevel->decoration_strips), scene_buffer)
+                == std::end(toplevel->decoration_strips)) {
+            return nullptr;
+        }
+    } else {
+        wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
+        if (std::find(std::begin(toplevel->resize_borders), std::end(toplevel->resize_borders), scene_rect)
+                == std::end(toplevel->resize_borders)) {
+            return nullptr;
+        }
     }
-    // Strip-local to frame-local.
+    // Node-local to frame-local; floor preserves negative coordinates in the outside ring.
     sx += node->x;
     sy += node->y;
 
@@ -269,7 +315,7 @@ BiomeToplevel *decoration_toplevel_at_node(
     int width = geo.width > 0 ? geo.width : 0;
     int height = geo.height > 0 ? geo.height : 0;
     biome_decoration::Region region = toplevel->decoration_frame->hitTest(
-        static_cast<int>(sx), static_cast<int>(sy), width, height, toplevel->maximized);
+        static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)), width, height, toplevel->maximized);
     if (region == biome_decoration::Region::None) {
         return nullptr;
     }

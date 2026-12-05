@@ -47,10 +47,19 @@ constexpr uint32_t kMatchableModifierMask =
     WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO;
 
 // `translated` is the key's keysym under the current modifiers, `level0` its
-// unshifted one. The trigger's keysym may match either (lowercased), so
-// SHIFT+exclam and SHIFT+1 both fire, and Caps Lock doesn't break letters.
+// unshifted one, and `fallback` an optional Latin fallback for non-Latin
+// layouts (from latin_fallback_keysym()).
 bool trigger_matches(const ParsedTrigger &trigger, xkb_keysym_t translated, xkb_keysym_t level0,
-    uint32_t modifiers);
+    uint32_t modifiers, xkb_keysym_t fallback = XKB_KEY_NoSymbol);
+
+// Maps a Linux evdev keycode to its US-QWERTY level-0 keysym (or NoSymbol).
+xkb_keysym_t evdev_fallback_keysym(uint32_t evdev_keycode);
+
+// Returns a Latin fallback keysym when translated/level0 are non-ASCII
+// characters: prefers the first other Latin layout in `keymap`, else falls
+// back to evdev_fallback_keysym(). Returns NoSymbol for ASCII or special keys.
+xkb_keysym_t latin_fallback_keysym(xkb_keymap *keymap, xkb_layout_index_t active_layout,
+    uint32_t evdev_keycode, xkb_keysym_t translated, xkb_keysym_t level0);
 
 // Bare-key policy for portal binds: a keyed trigger needs a non-Shift
 // modifier unless it is an F-key, XF86* or Print/Pause/Break/Sys_Req.
