@@ -259,13 +259,6 @@ struct BiomeOutputPower {
     std::vector<std::string> unplugged_while_off;
 };
 
-// core/gamma.cpp: wlr-gamma-control.
-struct BiomeGamma {
-    BiomeServer *server = nullptr;
-    wlr_gamma_control_manager_v1 *manager = nullptr;
-    wl_listener set_gamma = {};
-};
-
 // desktop/session_lock.cpp: ext-session-lock-v1.
 struct BiomeSessionLock {
     BiomeServer *server = nullptr;
@@ -339,7 +332,6 @@ BIOME_LISTENER_STRUCT(BiomeTouch);
 BIOME_LISTENER_STRUCT(BiomeOutputEvents);
 BIOME_LISTENER_STRUCT(BiomeOutputManagement);
 BIOME_LISTENER_STRUCT(BiomeOutputPower);
-BIOME_LISTENER_STRUCT(BiomeGamma);
 BIOME_LISTENER_STRUCT(BiomeSessionLock);
 BIOME_LISTENER_STRUCT(BiomeActivation);
 BIOME_LISTENER_STRUCT(BiomeIdle);
@@ -412,7 +404,7 @@ struct BiomeServer {
     BiomeOutputEvents output_events;
     BiomeOutputManagement output_mgmt;
     BiomeOutputPower output_power;
-    BiomeGamma gamma;
+    wlr_gamma_control_manager_v1 *gamma_manager = nullptr; // core/gamma.cpp
     BiomeSessionLock lock;
     BiomeActivation activation;
     BiomeIdle idle;

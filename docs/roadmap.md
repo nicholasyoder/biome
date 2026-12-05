@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Atomic `wlr_scene` gamma, highest-Hz mode & RT scheduling.** Switch
-  `gamma.cpp` from standalone `wlr_output_commit_state` to
-  `wlr_scene_set_gamma_control_manager_v1()`; default unconfigured outputs to
-  the highest refresh rate at their preferred resolution; set best-effort
-  `SCHED_RR | SCHED_RESET_ON_FORK` on the compositor thread.
 - **Xwayland reliability & cursor `RESOURCE_MANAGER`.** Add `_BIOME_WAKE`
   root-property xcb queue drain on Xwayland ready/new surface, async pre-map
   `_NET_WM_STATE` fullscreen read, Wine `_WINE_HWND_STYLE` fullscreen exit

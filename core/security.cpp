@@ -43,7 +43,7 @@ bool is_privileged_global(const BiomeServer *server, const wl_global *global) {
         // Outputs, power, gamma & shell chrome
         matches_global(global, server->output_mgmt.manager) ||
         matches_global(global, server->output_power.manager) ||
-        matches_global(global, server->gamma.manager) ||
+        matches_global(global, server->gamma_manager) ||
         matches_global(global, server->layer.shell) ||
         matches_global(global, server->lock.manager) ||
         // Idle & sandbox minting

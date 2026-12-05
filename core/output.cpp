@@ -4,6 +4,7 @@
 #include "core/output_color.h"
 
 #include "core/cursor.h"
+#include "core/gamma.h"
 #include "core/layers.h"
 #include "core/output_arrange.h"
 #include "core/output_management.h"
@@ -374,6 +375,7 @@ void output_set_enabled(BiomeOutput *output, bool enabled, std::optional<std::pa
         if (wlr_scene_get_scene_output(server->scene, output->wlr) == nullptr) {
             wlr_scene_output *scene_output = wlr_scene_output_create(server->scene, output->wlr);
             wlr_scene_output_layout_add_output(server->scene_layout, l_output, scene_output);
+            gamma_reapply(server, output->wlr);
         }
         output->disabled = false;
     } else {
@@ -419,6 +421,21 @@ static wlr_output_mode *find_matching_mode(wlr_output *wlr_output, const OutputC
     return preferred_size_match != nullptr ? preferred_size_match : any_size_match;
 }
 
+// Highest refresh at the preferred resolution; the preferred mode is often just 60 Hz.
+static wlr_output_mode *default_mode(wlr_output *wlr_output) {
+    wlr_output_mode *best = wlr_output_preferred_mode(wlr_output);
+    if (best == nullptr) {
+        return nullptr;
+    }
+    wlr_output_mode *mode;
+    wl_list_for_each(mode, &wlr_output->modes, link) {
+        if (mode->width == best->width && mode->height == best->height && mode->refresh > best->refresh) {
+            best = mode;
+        }
+    }
+    return best;
+}
+
 static void server_new_output(wl_listener *listener, void *data) {
     BiomeServer *server = biome_server_from(listener, BiomeOutputEvents, new_output);
     auto *wlr_output = static_cast<struct wlr_output *>(data);
@@ -445,6 +462,8 @@ static void server_new_output(wl_listener *listener, void *data) {
     // real DRM/KMS. A config-disabled output gets blanked below instead.
     wlr_output_state_set_enabled(&state, true);
 
+    // A rejected modeset retries with the preferred mode, unless that's what was just tried.
+    bool can_retry = cfg.mode.has_value();
     if (cfg.mode.has_value()) {
         wlr_output_mode *chosen_mode = find_matching_mode(wlr_output, *cfg.mode);
         if (chosen_mode != nullptr) {
@@ -464,11 +483,11 @@ static void server_new_output(wl_listener *listener, void *data) {
                                               cfg.mode->refresh_mhz);
         }
     } else {
-        // Some backends (e.g. DRM+KMS) require a mode to be set before
-        // use; just pick the monitor's preferred one.
-        wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+        // Some backends (e.g. DRM+KMS) require a mode to be set before use.
+        wlr_output_mode *mode = default_mode(wlr_output);
         if (mode != nullptr) {
             wlr_output_state_set_mode(&state, mode);
+            can_retry = mode != wlr_output_preferred_mode(wlr_output);
         }
     }
 
@@ -477,8 +496,7 @@ static void server_new_output(wl_listener *listener, void *data) {
 
     bool modeset_ok = wlr_output_commit_state(wlr_output, &state);
     wlr_output_state_finish(&state);
-    if (!modeset_ok && cfg.mode.has_value()) {
-        // Configured mode rejected: retry once with the preferred mode.
+    if (!modeset_ok && can_retry) {
         wlr_log(WLR_ERROR, "output %s: modeset failed, retrying with preferred mode", wlr_output->name);
         wlr_output_state retry;
         wlr_output_state_init(&retry);

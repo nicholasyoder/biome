@@ -302,6 +302,17 @@ purely for its auto-generated stable `identifier` string, and pairing the
 two handles by creation-order arrival in `foreign_toplevel_create()` — the
 same approach other wlr-ecosystem clients use for this exact gap.
 
+## Gamma ramps (`core/gamma.cpp`)
+
+`wlr_scene` owns `wlr-gamma-control` and applies ramps with frame commits. Two
+things it doesn't cover:
+
+- A new `wlr_scene_output` starts with no ramp, so `output_set_enabled()` calls
+  `gamma_reapply()`.
+- `wlr_scene_output_build_state()` consumes a pending ramp. A caller that
+  doesn't commit the state (the fade snapshot) must commit the color transform
+  itself.
+
 ## Live output management (`core/output.cpp`, `core/output_management.cpp`)
 
 `wlr_output_manager_v1` handles `test`/`apply` for `wlr-randr`-style clients.

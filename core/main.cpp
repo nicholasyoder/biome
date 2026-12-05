@@ -45,6 +45,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <getopt.h>
+#include <sched.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -108,7 +109,6 @@ void teardown(BiomeServer &server) {
     wlr_allocator_destroy(server.allocator);
     wlr_renderer_destroy(server.renderer);
     biome_log_flush_suppressed();
-    gamma_finish(&server);
     output_power_finish(&server);
     idle_finish(&server);
     pointer_constraints_finish(&server);
@@ -124,6 +124,17 @@ void teardown(BiomeServer &server) {
     session_lock_finish(&server);
     security_finish(&server);
     wl_display_destroy(server.display);
+}
+
+// Best effort (needs CAP_SYS_NICE or an rtprio rlimit). Children and new threads reset to normal.
+void set_realtime_priority() {
+    sched_param param{};
+    param.sched_priority = sched_get_priority_min(SCHED_RR);
+    if (sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param) == 0) {
+        wlr_log(WLR_INFO, "Realtime scheduling (SCHED_RR) enabled");
+    } else {
+        wlr_log(WLR_DEBUG, "Realtime scheduling unavailable: %s", strerror(errno));
+    }
 }
 
 } // namespace
@@ -336,6 +347,7 @@ int main(int argc, char *argv[]) {
     } else {
         wlr_log_errno(WLR_ERROR, "pipe2 failed; SIGTERM won't run teardown");
     }
+    set_realtime_priority();
     wlr_log(WLR_INFO, "Running Biome on WAYLAND_DISPLAY=%s", socket);
     wl_display_run(server.display);
 
