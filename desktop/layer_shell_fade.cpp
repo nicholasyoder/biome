@@ -256,6 +256,14 @@ static CapturedSnapshot capture_background_snapshot(BiomeScanoutFade *fade) {
             wait_point = state.wait_point;
         }
     }
+    // build_state consumes a pending gamma ramp, so commit it rather than discard it.
+    if (built && (state.committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM)) {
+        wlr_output_state gamma_state;
+        wlr_output_state_init(&gamma_state);
+        wlr_output_state_set_color_transform(&gamma_state, state.color_transform);
+        wlr_output_commit_state(fade->output->wlr, &gamma_state);
+        wlr_output_state_finish(&gamma_state);
+    }
     wlr_output_state_finish(&state);
 
     if (snapshot_buffer == nullptr) {

@@ -7,6 +7,7 @@
 
 #include "core/server.h"
 
-// Creates the manager global.
+// Creates the manager global; needs server->scene.
 void gamma_init(BiomeServer *server);
-void gamma_finish(BiomeServer *server);
+// A new wlr_scene_output starts without the client's ramp; hand it over.
+void gamma_reapply(BiomeServer *server, wlr_output *output);
