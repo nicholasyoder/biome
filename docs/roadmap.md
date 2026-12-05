@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **Xwayland reliability & cursor `RESOURCE_MANAGER`.** Add `_BIOME_WAKE`
-  root-property xcb queue drain on Xwayland ready/new surface, async pre-map
-  `_NET_WM_STATE` fullscreen read, Wine `_WINE_HWND_STYLE` fullscreen exit
-  handling, and `XCB_PROP_MODE_APPEND` of `Xcursor.theme`/`Xcursor.size`
-  (preserving cursor source state across live cursor reloads).
 - **WM & keyboard polish.** Alt+Tab 100 ms quick-switch delay (no flash on
   fast tap), `Esc` to cancel, and focus-aware initial index (don't skip the
   MRU window when nothing is focused); 8 px invisible outside resize borders

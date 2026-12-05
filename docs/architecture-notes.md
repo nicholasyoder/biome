@@ -705,7 +705,33 @@ is absent (default size 24). `cursor_theme_watcher_init()` does the initial
 load and watches `index.theme` via `watch_path()`. Reloading swaps
 `server->cursor_mgr`, re-applies the active compositor cursor and refreshes
 Xwayland's default cursor (`xwayland_set_cursor()`) before destroying the old
-manager.
+manager. Only a named cursor holds the manager: a client surface or hidden
+pointer is left as is. Xwayland also gets `Xcursor.theme`/`Xcursor.size`
+*appended* to the root's `RESOURCE_MANAGER` (at ready and on change; Xrm takes
+the last value, and xrdb-set lines survive) for libXcursor clients.
+
+## Xwayland xwm-connection reads (`desktop/xwayland_shell.cpp`)
+
+- **Queue wake.** Any read on wlroots' xwm connection outside its event
+  handler (Biome's own replies, or the one inside `xcb_flush`) can pull X
+  events into xcb's queue, which wlroots only drains when the fd turns
+  readable again. `xwayland_wake()` replaces the empty root property
+  `_BIOME_WAKE` (root selects PropertyChange) to force that. Called after
+  ready, xwayland-shell `new_surface` (surface pairing), the blocking
+  `_NET_WM_ICON` read, and async reply polls.
+- **No blocking reads after ready**, besides the icon lookup: Xwayland may be
+  waiting on us. Per-window reads are issued async and polled
+  (`xcb_poll_for_reply`) at map and from `reply_timer`.
+- **Pre-map `_NET_WM_STATE`.** wlroots reads it only at associate, after
+  MapNotify already made it overwrite the client's value, so start-fullscreen
+  /maximized is read at `map_request` (queued ahead of that write) and applied
+  at map. Maximized needs both axes, matching `request_maximize`.
+- **Wine `_WINE_HWND_STYLE`.** Some games leave fullscreen by switching
+  `WS_POPUP` to a captioned style with no EWMH request. Via
+  `user_event_handler` (returns false, so wlroots still handles the event),
+  only a popup→decorated transition while fullscreen exits it; the reverse
+  restores fullscreen only if Biome did that exit. The first value read is
+  just a baseline.
 
 ### Window menu (`decoration/menu.cpp`, `desktop/window_menu.cpp`)
 

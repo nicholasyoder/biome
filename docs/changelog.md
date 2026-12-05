@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Fix X11 apps that ask to start fullscreen or maximized, Wine games stuck fullscreen after going windowed, and occasional stalls before X11 windows appear; X11 apps now follow Biome's cursor theme and size
   - Run monitors without a configured mode at their highest refresh rate, apply night-light gamma together with frame updates, and use realtime scheduling when the system permits it
   - Enable touchpad support out of the box (tap-to-click, tap-and-drag, two-finger right-click and natural scrolling, disable-while-typing) with live-reloaded `[Touchpad]` settings in `Biome.conf`
   - Mark windows urgent when an app requests activation with an unknown, expired, or rejected xdg-activation token instead of silently dropping the request
