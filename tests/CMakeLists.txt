@@ -133,7 +133,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher shared-locks)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})

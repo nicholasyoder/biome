@@ -671,6 +671,48 @@ activation-urgent)
     exec 3>&- 4>&-
     stop_biome
     ;;
+switcher)
+    # Alt+Tab starts from the focused window; Esc cancels without changing focus.
+    start_biome 1
+    client a win a
+    wait_for "$RT/client-a.log" "^enter window$" || fail "window a not focused"
+    client b win b
+    wait_for "$RT/client-b.log" "^enter window$" || fail "window b not focused"
+    wait_for "$RT/client-a.log" "^leave window$" || fail "window a kept focus"
+
+    "$CLIENT" vchord alt-tab > "$RT/client-vchord1.log" || fail "vchord alt-tab failed"
+    for i in $(seq 100); do [ "$(grep -cx 'enter window' "$RT/client-a.log")" -ge 2 ] && break; sleep 0.05; done
+    [ "$(grep -cx 'enter window' "$RT/client-a.log")" -ge 2 ] || fail "Alt+Tab did not focus the previous window"
+
+    "$CLIENT" vchord alt-tab-esc > "$RT/client-vchord2.log" || fail "vchord alt-tab-esc failed"
+    sleep 0.3
+    [ "$(grep -cx 'enter window' "$RT/client-b.log")" -eq 1 ] || fail "Esc did not cancel the switcher"
+    grep -qx "key 1" "$RT/client-a.log" && fail "Esc leaked to the focused window"
+
+    "$CLIENT" vchord alt-tab > "$RT/client-vchord3.log" || fail "vchord alt-tab 2 failed"
+    for i in $(seq 100); do [ "$(grep -cx 'enter window' "$RT/client-b.log")" -ge 2 ] && break; sleep 0.05; done
+    [ "$(grep -cx 'enter window' "$RT/client-b.log")" -ge 2 ] || fail "Alt+Tab after cancel did not switch back"
+    stop_biome
+    ;;
+shared-locks)
+    # Caps Lock toggled on one physical keyboard carries over to the other.
+    start_biome 1
+    client win win a
+    wait_for "$RT/client-win.log" "^enter window$" || fail "window not focused"
+    touch "$RT/key-58"
+    wait_for "$RT/client-win.log" "^mods locked 2$" || fail "Caps Lock not locked"
+    touch "$RT/kb2-key-30"
+    for i in $(seq 100); do [ "$(grep -cx 'key 30' "$RT/client-win.log")" -ge 1 ] && break; sleep 0.05; done
+    [ "$(grep '^mods locked' "$RT/client-win.log" | tail -1)" = "mods locked 2" ] ||
+        fail "Caps Lock not shared with second keyboard"
+    touch "$RT/kb2-key-58"
+    touch "$RT/key-30"
+    for i in $(seq 100); do [ "$(grep -cx 'key 30' "$RT/client-win.log")" -ge 2 ] && break; sleep 0.05; done
+    [ "$(grep -cx 'key 30' "$RT/client-win.log")" -ge 2 ] || fail "second key not delivered"
+    [ "$(grep '^mods locked' "$RT/client-win.log" | tail -1)" = "mods locked 0" ] ||
+        fail "Caps Lock release not shared back to first keyboard"
+    stop_biome
+    ;;
 *)
     echo "unknown scenario $SCENARIO"
     exit 2

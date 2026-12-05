@@ -11,7 +11,7 @@
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vchord <ctrl-alt-2|ctrl-alt-f1|alt-tab>  send a chord via virtual-keyboard-unstable-v1
+//   vchord <ctrl-alt-2|ctrl-alt-f1|alt-tab|alt-tab-esc>  send a chord via virtual-keyboard-unstable-v1
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
@@ -177,7 +177,8 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, 
     }
 }
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
-    (void)d; (void)k; (void)s; (void)a; (void)b; (void)c; (void)g;
+    (void)d; (void)k; (void)s; (void)a; (void)b; (void)g;
+    say("mods locked %u", c);
 }
 static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t delay) {
     (void)d; (void)k; (void)r; (void)delay;
@@ -921,13 +922,14 @@ static int run_vchord(const char *chord) {
     }
     static const char keymap[] =
         "xkb_keymap {\n"
-        "xkb_keycodes { <AE02> = 11; <TAB> = 23; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
+        "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
         "xkb_types {\n"
         "  type \"ONE_LEVEL\" { modifiers = none; };\n"
         "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
         "};\n"
         "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
         "xkb_symbols {\n"
+        "  key <ESC> { [ Escape ] };\n"
         "  key <AE02> { [ 2 ] };\n"
         "  key <TAB> { [ Tab ] };\n"
         "  key <LCTL> { [ Control_L ] };\n"
@@ -939,7 +941,12 @@ static int run_vchord(const char *chord) {
         "};\n";
     uint32_t keycode = 0;
     uint32_t mods = 12; // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
-    if (!strcmp(chord, "ctrl-alt-2")) {
+    uint32_t then = 0;  // second key pressed while still holding mods
+    if (!strcmp(chord, "alt-tab-esc")) {
+        keycode = 15; // KEY_TAB
+        then = 1;     // KEY_ESC
+        mods = 8;
+    } else if (!strcmp(chord, "ctrl-alt-2")) {
         keycode = 3; // KEY_2
     } else if (!strcmp(chord, "ctrl-alt-f1")) {
         keycode = 59; // KEY_F1
@@ -962,6 +969,10 @@ static int run_vchord(const char *chord) {
     zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
     zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
     zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+    if (then) {
+        zwp_virtual_keyboard_v1_key(vk, 3, then, WL_KEYBOARD_KEY_STATE_PRESSED);
+        zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
     zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
     wl_display_roundtrip(display);
     zwp_virtual_keyboard_v1_destroy(vk);

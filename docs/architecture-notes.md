@@ -281,6 +281,35 @@ that section); any future Qt/D-Bus `ipc/` module needs nothing extra.
   F-key, `XF86*`, Print/Pause/Break/Sys_Req. Bare-modifier taps are allowed,
   first-come per modifier.
 - A keyboard removed mid-hold fires `Deactivated` for its held bindings.
+- **Non-Latin fallback:** when neither the translated nor level-0 keysym is
+  ASCII (Cyrillic, Greek, ...), a trigger may also match the key's level-0
+  keysym in the first other layout that has an ASCII one there, else the
+  physical US-QWERTY keysym for the evdev code. Exact matches are tried over
+  every binding first; Latin layouts (QWERTZ, AZERTY) never use the fallback.
+
+## Alt-Tab switcher (`desktop/switcher.cpp`)
+
+- The first Tab starts from the focused window (next/previous of it); with
+  nothing focused it lands on the MRU (or LRU on Shift) window.
+- The overlay appears only after 100 ms (`show_timer`), so a quick Alt+Tab
+  tap switches without a flash. `Esc` while held cancels.
+- Every key the switcher swallows is recorded in `BiomeKeys::held` with no
+  release callback, so its release is swallowed even after the switcher closed.
+
+## Outside resize borders (`desktop/decoration_bridge.cpp`)
+
+A decorated, unmaximized frame gets a 6 px (`kOutsideResizeBorder`) invisible
+grab ring: four 0-alpha `wlr_scene_rect`s under the strips. `wlr_scene` skips
+0-alpha rects when rendering but still hit-tests them, so they cost nothing to
+draw. `DecorationFrame::hitTest` takes negative / past-edge coordinates for them.
+
+## Shared lock keys (`core/input.cpp`)
+
+Caps Lock and Num Lock are shared across physical keyboards: a change on one
+is pushed to the others with `wlr_keyboard_notify_modifiers()`, which also
+updates their LEDs (`syncing_locks` stops the re-entry). A new keyboard
+starts with the shared state. Virtual keyboards own their keymap and state,
+so they're left out.
 
 ## Workspace protocol (Workstream D)
 

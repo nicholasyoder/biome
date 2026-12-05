@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
 
-- **WM & keyboard polish.** Alt+Tab 100 ms quick-switch delay (no flash on
-  fast tap), `Esc` to cancel, and focus-aware initial index (don't skip the
-  MRU window when nothing is focused); 8 px invisible outside resize borders
-  around decorations; shared Caps Lock / Num Lock state and LEDs across
-  physical keyboards; non-Latin / physical-keycode fallback in `trigger.cpp`.
 - **Testing & hardening.** Enable headless integration tests in `biome.spec`
   `%check`, promote the `GlobalShortcuts` portal test into CTest, add
   `LINKER:-z,relro,-z,now` and `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in CMake,
