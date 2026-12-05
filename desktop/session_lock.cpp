@@ -5,6 +5,7 @@
 #include "desktop/window_menu.h"
 
 #include "core/cursor.h"
+#include "core/keybindings.h"
 #include "core/output.h"
 #include "desktop/foreign_toplevel.h"
 #include "desktop/switcher.h"
@@ -28,8 +29,10 @@ static bool is_mapped_lock_surface(wlr_surface *surface) {
 // serial) has a no-op enter and would keep focus.
 static void enter_lock_surface(BiomeServer *server, wlr_surface *surface) {
     wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
-    wlr_seat_keyboard_enter(server->seat, surface, keyboard ? keyboard->keycodes : nullptr,
-        keyboard ? keyboard->num_keycodes : 0, keyboard ? &keyboard->modifiers : nullptr);
+    uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP];
+    const size_t num_keycodes = keys_for_enter(server, keyboard, keycodes);
+    wlr_seat_keyboard_enter(server->seat, surface, keycodes, num_keycodes,
+        keyboard ? &keyboard->modifiers : nullptr);
 }
 
 void session_lock_refocus(BiomeServer *server) {

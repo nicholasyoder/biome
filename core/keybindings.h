@@ -56,3 +56,10 @@ void remove_session_keybindings(BiomeServer *server, const QString &owner);
 
 // True if a built-in or portal binding already uses this trigger.
 bool trigger_in_use(BiomeServer *server, const ParsedTrigger &trigger);
+
+// Pressed keycodes to advertise in wlr_seat_keyboard*_enter(), minus keys whose
+// press Biome swallowed. Clients read that list as "still down" (Xwayland turns
+// it into key presses), but a swallowed key's release never reaches them, so it
+// must be absent or it sticks. Returns the number filled into keycodes[].
+size_t keys_for_enter(BiomeServer *server, wlr_keyboard *keyboard,
+    uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP]);

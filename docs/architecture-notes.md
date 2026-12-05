@@ -296,6 +296,15 @@ that section); any future Qt/D-Bus `ipc/` module needs nothing extra.
 - Every key the switcher swallows is recorded in `BiomeKeys::held` with no
   release callback, so its release is swallowed even after the switcher closed.
 
+## Swallowed keys and keyboard enter (`core/keybindings.cpp`)
+
+A consumed press (Alt-Tab, a portal shortcut) stays consumed for that physical
+key until it comes up: repeats and the release are swallowed too, and
+`keys_for_enter()` leaves it out of `wlr_seat_keyboard*_enter()`'s key list.
+Clients read that list as "still down" and Xwayland replays it as presses, so a
+Tab still held when a quick Alt+Tab changes focus would otherwise stick down in
+the X11 window it lands on.
+
 ## Outside resize borders (`desktop/decoration_bridge.cpp`)
 
 A decorated, unmaximized frame gets a 6 px (`kOutsideResizeBorder`) invisible

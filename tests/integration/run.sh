@@ -694,6 +694,27 @@ switcher)
     [ "$(grep -cx 'enter window' "$RT/client-b.log")" -ge 2 ] || fail "Alt+Tab after cancel did not switch back"
     stop_biome
     ;;
+switcher-held-tab)
+    # Quick Alt+Tab: Alt comes up while Tab is still down, so the switch happens
+    # with Tab held. Tab's press was swallowed, so it must not be reported in the
+    # new focus's keyboard enter list - Xwayland replays that list as key presses,
+    # leaving an X11 client with Tab stuck down (its release is swallowed too).
+    start_biome 1
+    client a win a
+    wait_for "$RT/client-a.log" "^enter window$" || fail "window a not focused"
+    client b win b
+    wait_for "$RT/client-b.log" "^enter window$" || fail "window b not focused"
+    wait_for "$RT/client-a.log" "^leave window$" || fail "window a kept focus"
+
+    "$CLIENT" vchord alt-tab-quick > "$RT/client-vchord1.log" || fail "vchord alt-tab-quick failed"
+    for i in $(seq 100); do [ "$(grep -cx 'enter window' "$RT/client-a.log")" -ge 2 ] && break; sleep 0.05; done
+    [ "$(grep -cx 'enter window' "$RT/client-a.log")" -ge 2 ] || fail "Alt+Tab did not focus the previous window"
+    sleep 0.3
+    grep -q "^enter-key " "$RT/client-a.log" && fail "swallowed Tab reported as held on focus enter"
+    grep -qx "key 15" "$RT/client-a.log" && fail "swallowed Tab press reached the window"
+    grep -qx "key 15" "$RT/client-b.log" && fail "swallowed Tab press reached the old window"
+    stop_biome
+    ;;
 shared-locks)
     # Caps Lock toggled on one physical keyboard carries over to the other.
     start_biome 1

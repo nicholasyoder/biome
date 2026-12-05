@@ -107,13 +107,21 @@ bool handle_switcher_key(BiomeServer *server, xkb_keysym_t sym, uint32_t modifie
     return true;
 }
 
-void record_swallowed_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
+bool swallowed_key_held(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
     for (const HeldBinding &entry : server->keys->held) {
         if (entry.keyboard == keyboard && entry.keycode == keycode) {
-            return;
+            return true;
         }
     }
-    server->keys->held.push_back(HeldBinding{keyboard, keycode, QString(), nullptr});
+    return false;
+}
+
+// Idempotent: key repeat re-reports the same press.
+void record_swallowed_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
+        const QString &owner = QString(), std::function<void()> release = nullptr) {
+    if (!swallowed_key_held(server, keyboard, keycode)) {
+        server->keys->held.push_back(HeldBinding{keyboard, keycode, owner, std::move(release)});
+    }
 }
 
 // Compiled-in default keybindings, each trigger run through parse_trigger()
@@ -215,7 +223,7 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
                 if (!entry.binding.invoke(server, modifiers)) {
                     return false;
                 }
-                server->keys->held.push_back(HeldBinding{keyboard, keycode, entry.owner, entry.release});
+                record_swallowed_key(server, keyboard, keycode, entry.owner, entry.release);
                 return true;
             }
         }
@@ -229,7 +237,10 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
         return true;
     }
 
-    return false;
+    // Repeat of a press that was already swallowed (a held shortcut key whose
+    // modifiers changed, e.g. Tab once Alt came up): its release is swallowed
+    // too, so forwarding this would strand the client with an unpaired press.
+    return swallowed_key_held(server, keyboard, keycode);
 }
 
 bool handle_key_release(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
@@ -292,6 +303,19 @@ void release_keyboard_bindings(BiomeServer *server, wlr_keyboard *keyboard) {
             entry.release();
         }
     }
+}
+
+size_t keys_for_enter(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP]) {
+    if (keyboard == nullptr) {
+        return 0;
+    }
+    size_t count = 0;
+    for (size_t i = 0; i < keyboard->num_keycodes; i++) {
+        if (!swallowed_key_held(server, keyboard, keyboard->keycodes[i])) {
+            keycodes[count++] = keyboard->keycodes[i];
+        }
+    }
+    return count;
 }
 
 void add_portal_keybinding(BiomeServer *server, const QString &owner, ParsedTrigger trigger,
