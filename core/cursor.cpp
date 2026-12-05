@@ -113,7 +113,7 @@ void cursor_reload_theme(BiomeServer *server, const char *theme, uint32_t size) 
     if (server->pointer.xcursor_name[0] != '\0') {
         wlr_cursor_set_xcursor(server->cursor, new_mgr, server->pointer.xcursor_name);
     }
-    xwayland_set_cursor(server);
+    xwayland_set_cursor(server, theme, size);
     if (old_mgr != nullptr) {
         wlr_xcursor_manager_destroy(old_mgr);
     }

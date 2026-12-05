@@ -22,5 +22,17 @@ void xwayland_finish(BiomeServer *server);
 void unmanaged_update_layers(BiomeServer *server);
 
 // Applies server->cursor_mgr's default cursor to Xwayland (no-op if Xwayland
-// isn't enabled; wlroots queues it if Xwayland hasn't started yet).
-void xwayland_set_cursor(BiomeServer *server);
+// isn't enabled; wlroots queues it if Xwayland hasn't started yet), and
+// publishes theme/size (nullptr = "default") to the root's RESOURCE_MANAGER
+// for libXcursor clients started afterwards.
+void xwayland_set_cursor(BiomeServer *server, const char *theme, uint32_t size);
+
+// Makes wlroots' xwm drain events Biome's own xcb reads left in xcb's queue.
+// Call after any read on the xwm connection outside wlroots' event handler.
+void xwayland_wake(BiomeServer *server);
+
+// toplevel_map hook: applies fullscreen/maximize the client asked for before
+// mapping, and starts tracking Wine's window style.
+void xwayland_toplevel_mapped(BiomeToplevel *toplevel);
+// Drops in-flight reads (unmap/destroy).
+void xwayland_toplevel_cancel_reads(BiomeToplevel *toplevel);

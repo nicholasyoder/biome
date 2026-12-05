@@ -168,6 +168,20 @@ struct BiomeToplevel {
     wl_listener set_hints = {};
     wl_listener set_class = {};
     wl_listener set_icon = {};
+    wl_listener map_request = {};
+
+    // Xwayland only: async reads on the xwm connection (desktop/xwayland_shell.cpp).
+    wl_list pending_read_link = {}; // BiomeXwayland::pending_reads; self-linked when idle
+    bool initial_state_pending = false;
+    uint32_t initial_state_seq = 0;
+    bool start_fullscreen = false; // _NET_WM_STATE set before map
+    bool start_maximized = false;
+    bool wine_style_pending = false;
+    bool wine_style_dirty = false; // changed again while a read was in flight
+    uint32_t wine_style_seq = 0;
+    bool wine_style_known = false;
+    uint32_t wine_style = 0;
+    bool wine_restore_fullscreen = false; // we exited fullscreen on a Wine style change
 };
 
 // An override-redirect Xwayland surface (menus, tooltips, dnd icons, ...).

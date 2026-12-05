@@ -76,9 +76,20 @@ struct BiomeXwayland {
     wlr_xwayland *wlr = nullptr;
     wl_listener new_surface = {};
     wl_listener ready = {};
+    wl_listener shell_new_surface = {};
     // For _NET_WM_ICON (desktop/app_icon.h); valid once ewmh_ready.
     xcb_ewmh_connection_t ewmh = {};
     bool ewmh_ready = false;
+    xcb_atom_t wake_atom = 0;       // _BIOME_WAKE (xwayland_wake)
+    xcb_atom_t wine_style_atom = 0; // _WINE_HWND_STYLE
+    // Toplevels with an async property read in flight, polled by reply_timer.
+    wl_list pending_reads = {};
+    wl_event_source *reply_timer = nullptr;
+    // Cursor for RESOURCE_MANAGER; published_* is what this X server last got.
+    std::string cursor_theme = "default";
+    uint32_t cursor_size = 24;
+    std::string published_cursor_theme;
+    uint32_t published_cursor_size = 0;
 };
 
 // desktop/layer_shell.cpp (+ layer_shell_fade.cpp).

@@ -1170,6 +1170,7 @@ void toplevel_update_icon(BiomeToplevel *toplevel) {
             toplevel->server->xwayland.ewmh_ready ? &toplevel->server->xwayland.ewmh : nullptr;
         toplevel->icon = resolve_xwayland_icon(
             ewmh, toplevel->xwayland_surface->window_id, wm_class != nullptr ? wm_class : "");
+        xwayland_wake(toplevel->server); // that read was blocking
     }
     toplevel->icon_resolved = true;
     toplevel->icon_serial++;
@@ -1207,6 +1208,8 @@ void toplevel_map(wl_listener *listener, void *data) {
         } else if (toplevel->xdg_toplevel->requested.maximized) {
             set_toplevel_maximized(toplevel, true);
         }
+    } else {
+        xwayland_toplevel_mapped(toplevel);
     }
 
     render_toplevel_decoration(toplevel);
@@ -1231,6 +1234,9 @@ void toplevel_unmap(wl_listener *listener, void *data) {
     BiomeServer *server = toplevel->server;
 
     toplevel_forget(toplevel);
+    if (toplevel->type == BiomeToplevelType::Xwayland) {
+        xwayland_toplevel_cancel_reads(toplevel);
+    }
 
     bool was_focused = server->seat->keyboard_state.focused_surface == toplevel_surface(toplevel);
 

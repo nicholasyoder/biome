@@ -11,9 +11,15 @@
 #include "desktop/workspace.h"
 
 #include <cstdlib>
+#include <cstring>
+
+#include <xcb/xcbext.h> // xcb_poll_for_reply
 
 static void server_new_xwayland_surface(wl_listener *listener, void *data);
 static void server_xwayland_ready(wl_listener *listener, void *data);
+static void server_xwayland_shell_new_surface(wl_listener *listener, void *data);
+static bool xwayland_user_event(wlr_xwayland *xwayland, xcb_generic_event_t *event);
+static int poll_pending_reads(void *data);
 static BiomeToplevel *create_xwayland_toplevel(BiomeServer *server, wlr_xwayland_surface *xsurface);
 static BiomeUnmanaged *create_unmanaged(BiomeServer *server, wlr_xwayland_surface *xsurface);
 static void unmanaged_associate(wl_listener *listener, void *data);
@@ -29,6 +35,14 @@ void xwayland_init(BiomeServer *server, wlr_compositor *compositor) {
     wl_signal_add(&server->xwayland.wlr->events.new_surface, &server->xwayland.new_surface);
     server->xwayland.ready.notify = server_xwayland_ready;
     wl_signal_add(&server->xwayland.wlr->events.ready, &server->xwayland.ready);
+    server->xwayland.shell_new_surface.notify = server_xwayland_shell_new_surface;
+    wl_signal_add(&server->xwayland.wlr->shell_v1->events.new_surface, &server->xwayland.shell_new_surface);
+    wl_list_init(&server->xwayland.pending_reads);
+    server->xwayland.reply_timer =
+        wl_event_loop_add_timer(wl_display_get_event_loop(server->display), poll_pending_reads, server);
+    // Runs before wlroots' own handling; returns false so wlroots still sees everything.
+    server->xwayland.wlr->data = server;
+    server->xwayland.wlr->user_event_handler = xwayland_user_event;
     wlr_xwayland_set_seat(server->xwayland.wlr, server->seat);
     setenv("DISPLAY", server->xwayland.wlr->display_name, true);
 }
@@ -42,8 +56,280 @@ void xwayland_finish(BiomeServer *server) {
     }
     wl_list_remove(&server->xwayland.new_surface.link);
     wl_list_remove(&server->xwayland.ready.link);
-    wlr_xwayland_destroy(server->xwayland.wlr);
+    wl_list_remove(&server->xwayland.shell_new_surface.link);
+    wlr_xwayland_destroy(server->xwayland.wlr); // destroys surfaces, emptying pending_reads
     server->xwayland.wlr = nullptr;
+    if (server->xwayland.reply_timer != nullptr) {
+        wl_event_source_remove(server->xwayland.reply_timer);
+        server->xwayland.reply_timer = nullptr;
+    }
+}
+
+// --- Xwayland: xcb queue wake & async property reads -----------------
+
+static xcb_connection_t *live_xwm_connection(BiomeServer *server) {
+    if (server->xwayland.wlr == nullptr) {
+        return nullptr;
+    }
+    xcb_connection_t *conn = wlr_xwayland_get_xwm_connection(server->xwayland.wlr);
+    return conn != nullptr && !xcb_connection_has_error(conn) ? conn : nullptr;
+}
+
+// Reads outside wlroots' handler (even xcb_flush's) can strand X events in
+// xcb's queue until the fd is readable again; a root PropertyNotify makes it so.
+void xwayland_wake(BiomeServer *server) {
+    xcb_connection_t *conn = live_xwm_connection(server);
+    if (conn == nullptr || server->xwayland.wake_atom == 0) {
+        return;
+    }
+    xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(conn)).data->root;
+    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, root, server->xwayland.wake_atom,
+        XCB_ATOM_CARDINAL, 32, 0, nullptr);
+    xcb_flush(conn);
+}
+
+static void update_pending_link(BiomeToplevel *toplevel) {
+    bool pending = toplevel->initial_state_pending || toplevel->wine_style_pending;
+    bool linked = !wl_list_empty(&toplevel->pending_read_link);
+    if (pending && !linked) {
+        wl_list_insert(&toplevel->server->xwayland.pending_reads, &toplevel->pending_read_link);
+    } else if (!pending && linked) {
+        wl_list_remove(&toplevel->pending_read_link);
+        wl_list_init(&toplevel->pending_read_link);
+    }
+}
+
+static void arm_reply_timer(BiomeServer *server, int ms) {
+    if (server->xwayland.reply_timer != nullptr) {
+        wl_event_source_timer_update(server->xwayland.reply_timer, ms);
+    }
+}
+
+void xwayland_toplevel_cancel_reads(BiomeToplevel *toplevel) {
+    xcb_connection_t *conn = toplevel->server->xwayland.wlr != nullptr
+        ? wlr_xwayland_get_xwm_connection(toplevel->server->xwayland.wlr) : nullptr;
+    if (conn != nullptr) {
+        if (toplevel->initial_state_pending) {
+            xcb_discard_reply(conn, toplevel->initial_state_seq);
+        }
+        if (toplevel->wine_style_pending) {
+            xcb_discard_reply(conn, toplevel->wine_style_seq);
+        }
+    }
+    toplevel->initial_state_pending = false;
+    toplevel->start_fullscreen = false;
+    toplevel->start_maximized = false;
+    toplevel->wine_style_pending = false;
+    toplevel->wine_style_dirty = false;
+    toplevel->wine_style_known = false;
+    toplevel->wine_restore_fullscreen = false;
+    update_pending_link(toplevel);
+}
+
+static bool toplevel_mapped(const BiomeToplevel *toplevel) {
+    const wlr_xwayland_surface *xs = toplevel->xwayland_surface;
+    return toplevel->placed && xs->surface != nullptr && xs->surface->mapped;
+}
+
+static void apply_start_state(BiomeToplevel *toplevel) {
+    if (toplevel->start_fullscreen && !toplevel->fullscreen) {
+        set_toplevel_fullscreen(toplevel, true);
+    } else if (toplevel->start_maximized && !toplevel->maximized && !toplevel->fullscreen) {
+        set_toplevel_maximized(toplevel, true);
+    }
+}
+
+// wlroots only reads _NET_WM_STATE at associate, after MapNotify made it
+// write its own state over the client's; this read is queued ahead of that.
+static void xwayland_toplevel_map_request(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeToplevel *toplevel = wl_container_of(listener, toplevel, map_request);
+    BiomeServer *server = toplevel->server;
+    xcb_connection_t *conn = live_xwm_connection(server);
+    if (conn == nullptr || !server->xwayland.ewmh_ready) {
+        return;
+    }
+    if (toplevel->initial_state_pending) {
+        xcb_discard_reply(conn, toplevel->initial_state_seq);
+    }
+    toplevel->initial_state_seq = xcb_get_property(conn, 0, toplevel->xwayland_surface->window_id,
+        server->xwayland.ewmh._NET_WM_STATE, XCB_ATOM_ATOM, 0, 32).sequence;
+    toplevel->initial_state_pending = true;
+    toplevel->start_fullscreen = false;
+    toplevel->start_maximized = false;
+    update_pending_link(toplevel);
+    xcb_flush(conn);
+}
+
+// Returns false once answered (or failed).
+static bool poll_initial_state(BiomeToplevel *toplevel, xcb_connection_t *conn) {
+    xcb_get_property_reply_t *reply = nullptr;
+    xcb_generic_error_t *error = nullptr;
+    if (!xcb_poll_for_reply(conn, toplevel->initial_state_seq, reinterpret_cast<void **>(&reply), &error)) {
+        return true;
+    }
+    toplevel->initial_state_pending = false;
+    if (error == nullptr && reply != nullptr && reply->type == XCB_ATOM_ATOM && reply->format == 32) {
+        const xcb_ewmh_connection_t &ewmh = toplevel->server->xwayland.ewmh;
+        const auto *atoms = static_cast<const xcb_atom_t *>(xcb_get_property_value(reply));
+        int count = xcb_get_property_value_length(reply) / static_cast<int>(sizeof(xcb_atom_t));
+        bool vert = false, horz = false;
+        for (int i = 0; i < count; i++) {
+            toplevel->start_fullscreen |= atoms[i] == ewmh._NET_WM_STATE_FULLSCREEN;
+            vert |= atoms[i] == ewmh._NET_WM_STATE_MAXIMIZED_VERT;
+            horz |= atoms[i] == ewmh._NET_WM_STATE_MAXIMIZED_HORZ;
+        }
+        toplevel->start_maximized = vert && horz; // matches request_maximize
+        if (toplevel_mapped(toplevel)) {
+            apply_start_state(toplevel);
+        }
+    }
+    free(reply);
+    free(error);
+    return false;
+}
+
+// Wine publishes the HWND style; some games leave fullscreen by switching
+// WS_POPUP -> WS_OVERLAPPEDWINDOW without touching _NET_WM_STATE.
+constexpr uint32_t kWineWsPopup = 0x80000000u;
+constexpr uint32_t kWineWsCaption = 0x00c00000u;
+
+static bool wine_popup(uint32_t style) {
+    return (style & kWineWsPopup) != 0 && (style & kWineWsCaption) != kWineWsCaption;
+}
+
+static bool wine_decorated(uint32_t style) {
+    return (style & kWineWsPopup) == 0 && (style & kWineWsCaption) == kWineWsCaption;
+}
+
+static void request_wine_style(BiomeToplevel *toplevel) {
+    BiomeServer *server = toplevel->server;
+    xcb_connection_t *conn = live_xwm_connection(server);
+    if (conn == nullptr || server->xwayland.wine_style_atom == 0) {
+        return;
+    }
+    if (toplevel->wine_style_pending) {
+        toplevel->wine_style_dirty = true; // re-read once this one lands
+        return;
+    }
+    toplevel->wine_style_seq = xcb_get_property(conn, 0, toplevel->xwayland_surface->window_id,
+        server->xwayland.wine_style_atom, XCB_ATOM_CARDINAL, 0, 1).sequence;
+    toplevel->wine_style_pending = true;
+    update_pending_link(toplevel);
+    xcb_flush(conn);
+    arm_reply_timer(server, 1);
+}
+
+// Only a transition between the two unambiguous styles counts; the first
+// value read is just the baseline.
+static void apply_wine_style(BiomeToplevel *toplevel, uint32_t style) {
+    uint32_t previous = toplevel->wine_style;
+    bool known = toplevel->wine_style_known;
+    toplevel->wine_style = style;
+    toplevel->wine_style_known = true;
+    if (!known || previous == style) {
+        return;
+    }
+    if (wine_popup(previous) && wine_decorated(style) && toplevel->fullscreen) {
+        wlr_log(WLR_INFO, "Xwayland: Wine window 0x%x went windowed, leaving fullscreen",
+            toplevel->xwayland_surface->window_id);
+        set_toplevel_fullscreen(toplevel, false);
+        toplevel->wine_restore_fullscreen = true;
+    } else if (wine_popup(style) && !wine_popup(previous) && !toplevel->fullscreen &&
+               toplevel->wine_restore_fullscreen) {
+        // Only undo our own exit: a bare WS_POPUP isn't a fullscreen request.
+        set_toplevel_fullscreen(toplevel, true);
+    }
+}
+
+static bool poll_wine_style(BiomeToplevel *toplevel, xcb_connection_t *conn) {
+    xcb_get_property_reply_t *reply = nullptr;
+    xcb_generic_error_t *error = nullptr;
+    if (!xcb_poll_for_reply(conn, toplevel->wine_style_seq, reinterpret_cast<void **>(&reply), &error)) {
+        return true;
+    }
+    toplevel->wine_style_pending = false;
+    if (error == nullptr && reply != nullptr && reply->type == XCB_ATOM_CARDINAL && reply->format == 32 &&
+        xcb_get_property_value_length(reply) == sizeof(uint32_t)) {
+        uint32_t style;
+        memcpy(&style, xcb_get_property_value(reply), sizeof(style));
+        apply_wine_style(toplevel, style);
+    } else {
+        toplevel->wine_style_known = false;
+        toplevel->wine_restore_fullscreen = false;
+    }
+    free(reply);
+    free(error);
+    if (toplevel->wine_style_dirty) {
+        toplevel->wine_style_dirty = false;
+        request_wine_style(toplevel);
+    }
+    return toplevel->wine_style_pending;
+}
+
+static int poll_pending_reads(void *data) {
+    auto *server = static_cast<BiomeServer *>(data);
+    xcb_connection_t *conn = live_xwm_connection(server);
+    if (conn == nullptr || wl_list_empty(&server->xwayland.pending_reads)) {
+        return 0; // a dead connection's surfaces get destroyed, cancelling these
+    }
+    bool waiting = false;
+    BiomeToplevel *toplevel, *tmp;
+    wl_list_for_each_safe(toplevel, tmp, &server->xwayland.pending_reads, pending_read_link) {
+        if (toplevel->initial_state_pending) {
+            waiting |= poll_initial_state(toplevel, conn);
+        }
+        if (toplevel->wine_style_pending) {
+            waiting |= poll_wine_style(toplevel, conn);
+        }
+        update_pending_link(toplevel);
+    }
+    if (waiting) {
+        arm_reply_timer(server, 5);
+    }
+    xwayland_wake(server);
+    return 0;
+}
+
+void xwayland_toplevel_mapped(BiomeToplevel *toplevel) {
+    BiomeServer *server = toplevel->server;
+    if (xcb_connection_t *conn = live_xwm_connection(server); conn != nullptr && toplevel->initial_state_pending) {
+        if (poll_initial_state(toplevel, conn)) {
+            arm_reply_timer(server, 1);
+        }
+        update_pending_link(toplevel);
+        xwayland_wake(server);
+    }
+    apply_start_state(toplevel);
+    request_wine_style(toplevel); // baseline, even if Wine set it before map
+}
+
+static bool xwayland_user_event(wlr_xwayland *xwayland, xcb_generic_event_t *event) {
+    auto *server = static_cast<BiomeServer *>(xwayland->data);
+    if ((event->response_type & 0x7f) /* strip send_event bit */ != XCB_PROPERTY_NOTIFY ||
+        server->xwayland.wine_style_atom == 0) {
+        return false;
+    }
+    auto *ev = reinterpret_cast<xcb_property_notify_event_t *>(event);
+    if (ev->atom != server->xwayland.wine_style_atom) {
+        return false;
+    }
+    BiomeToplevel *toplevel;
+    wl_list_for_each(toplevel, &server->toplevels, link) {
+        if (toplevel->type == BiomeToplevelType::Xwayland && toplevel->xwayland_surface->window_id == ev->window) {
+            request_wine_style(toplevel);
+            break;
+        }
+    }
+    return false;
+}
+
+// Xwayland's wl_surface got its pairing serial; don't leave the matching
+// X-side message stuck in xcb's queue.
+static void server_xwayland_shell_new_surface(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeServer *server = biome_server_from(listener, BiomeXwayland, shell_new_surface);
+    xwayland_wake(server);
 }
 
 // --- Xwayland: managed toplevels -------------------------------------
@@ -117,6 +403,8 @@ static void xwayland_toplevel_set_parent(wl_listener *listener, void *data) {
 }
 
 static void destroy_xwayland_toplevel(BiomeToplevel *toplevel) {
+    xwayland_toplevel_cancel_reads(toplevel);
+    wl_list_remove(&toplevel->map_request.link);
     wl_list_remove(&toplevel->associate.link);
     wl_list_remove(&toplevel->dissociate.link);
     wl_list_remove(&toplevel->set_title.link);
@@ -453,6 +741,9 @@ static BiomeToplevel *create_xwayland_toplevel(BiomeServer *server, wlr_xwayland
     wl_signal_add(&xsurface->events.set_class, &toplevel->set_class);
     toplevel->set_icon.notify = xwayland_toplevel_set_icon;
     wl_signal_add(&xsurface->events.set_icon, &toplevel->set_icon);
+    toplevel->map_request.notify = xwayland_toplevel_map_request;
+    wl_signal_add(&xsurface->events.map_request, &toplevel->map_request);
+    wl_list_init(&toplevel->pending_read_link);
     return toplevel;
 }
 
@@ -466,7 +757,25 @@ static void server_new_xwayland_surface(wl_listener *listener, void *data) {
     }
 }
 
-void xwayland_set_cursor(BiomeServer *server) {
+// Appended, not replaced: xrdb-set resources stay and the last value wins.
+static void publish_cursor_resources(BiomeServer *server) {
+    BiomeXwayland &xw = server->xwayland;
+    xcb_connection_t *conn = live_xwm_connection(server);
+    if (conn == nullptr ||
+        (xw.cursor_theme == xw.published_cursor_theme && xw.cursor_size == xw.published_cursor_size)) {
+        return;
+    }
+    std::string lines = "\nXcursor.theme:\t" + xw.cursor_theme +
+        "\nXcursor.size:\t" + std::to_string(xw.cursor_size) + "\n";
+    xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(conn)).data->root;
+    xcb_change_property(conn, XCB_PROP_MODE_APPEND, root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 8,
+        static_cast<uint32_t>(lines.size()), lines.data());
+    xcb_flush(conn);
+    xw.published_cursor_theme = xw.cursor_theme;
+    xw.published_cursor_size = xw.cursor_size;
+}
+
+static void apply_default_cursor(BiomeServer *server) {
     if (server->xwayland.wlr == nullptr || server->cursor_mgr == nullptr) {
         return;
     }
@@ -482,19 +791,46 @@ void xwayland_set_cursor(BiomeServer *server) {
     }
 }
 
+void xwayland_set_cursor(BiomeServer *server, const char *theme, uint32_t size) {
+    server->xwayland.cursor_theme = theme != nullptr ? theme : "default";
+    server->xwayland.cursor_size = size;
+    apply_default_cursor(server);
+    publish_cursor_resources(server);
+}
+
 // Give Xwayland a cursor image as soon as it's up - without this, X11
 // clients show no cursor at all until they set their own.
 static void server_xwayland_ready(wl_listener *listener, void *data) {
     (void)data;
     BiomeServer *server = biome_server_from(listener, BiomeXwayland, ready);
-    xwayland_set_cursor(server);
+    BiomeXwayland &xw = server->xwayland;
+    apply_default_cursor(server);
 
-    // Atom-initialize the EWMH connection used for _NET_WM_ICON lookup
-    // (desktop/app_icon.h) - the underlying xcb connection is only valid
-    // from this event onward.
-    xcb_connection_t *conn = wlr_xwayland_get_xwm_connection(server->xwayland.wlr);
-    if (conn != nullptr) {
-        xcb_intern_atom_cookie_t *cookies = xcb_ewmh_init_atoms(conn, &server->xwayland.ewmh);
-        server->xwayland.ewmh_ready = xcb_ewmh_init_atoms_replies(&server->xwayland.ewmh, cookies, nullptr) != 0;
+    // Blocking is fine once per X server start; the per-window reads are async.
+    xcb_connection_t *conn = wlr_xwayland_get_xwm_connection(xw.wlr);
+    if (conn == nullptr) {
+        return;
     }
+    if (xw.ewmh_ready) { // a restarted Xwayland
+        xcb_ewmh_connection_wipe(&xw.ewmh);
+    }
+    xcb_intern_atom_cookie_t *ewmh_cookies = xcb_ewmh_init_atoms(conn, &xw.ewmh);
+    const char *names[] = {"_BIOME_WAKE", "_WINE_HWND_STYLE"};
+    xcb_atom_t *targets[] = {&xw.wake_atom, &xw.wine_style_atom};
+    xcb_intern_atom_cookie_t cookies[2];
+    for (int i = 0; i < 2; i++) {
+        cookies[i] = xcb_intern_atom(conn, 0, static_cast<uint16_t>(strlen(names[i])), names[i]);
+    }
+    xw.ewmh_ready = xcb_ewmh_init_atoms_replies(&xw.ewmh, ewmh_cookies, nullptr) != 0;
+    for (int i = 0; i < 2; i++) {
+        xcb_intern_atom_reply_t *reply = xcb_intern_atom_reply(conn, cookies[i], nullptr);
+        *targets[i] = reply != nullptr ? reply->atom : 0;
+        free(reply);
+    }
+
+    // A fresh X server has empty resources.
+    xw.published_cursor_theme.clear();
+    xw.published_cursor_size = 0;
+    publish_cursor_resources(server);
+    xwayland_wake(server);
 }
