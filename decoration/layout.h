@@ -7,6 +7,9 @@
 
 namespace biome_decoration {
 
+// Invisible resize grab ring outside a decorated, unmaximized window frame.
+constexpr int kOutsideResizeBorder = 6;
+
 enum class Region {
     None,
     Titlebar,

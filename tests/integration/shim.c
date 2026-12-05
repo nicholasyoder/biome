@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // LD_PRELOADed into biome by run.sh: adds a fake keyboard and polls
-// $XDG_RUNTIME_DIR for control files (key-<code>, unplug-<output>).
+// $XDG_RUNTIME_DIR for control files (key-<code>, kb2-key-<code>, unplug-<output>).
 #define _GNU_SOURCE
 #define WLR_USE_UNSTABLE
 #include <dlfcn.h>
@@ -19,7 +19,7 @@
 
 #define MAX_OUTPUTS 8
 
-static struct wlr_keyboard kb;
+static struct wlr_keyboard kb, kb2;
 static const struct wlr_keyboard_impl kb_impl = {.name = "test-kb"};
 static struct wl_display *display;
 static struct wl_event_source *timer;
@@ -59,7 +59,7 @@ static void handle_new_output(struct wl_listener *l, void *data) {
     }
 }
 
-static void tap(uint32_t key) {
+static void tap_on(struct wlr_keyboard *k, uint32_t key) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     struct wlr_keyboard_key_event ev = {
@@ -68,10 +68,10 @@ static void tap(uint32_t key) {
         .update_state = true,
         .state = WL_KEYBOARD_KEY_STATE_PRESSED,
     };
-    wlr_keyboard_notify_key(&kb, &ev);
+    wlr_keyboard_notify_key(k, &ev);
     ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
-    wlr_keyboard_notify_key(&kb, &ev);
-    fprintf(stderr, "SHIM: typed key %u\n", key);
+    wlr_keyboard_notify_key(k, &ev);
+    fprintf(stderr, "SHIM: typed key %u on %s\n", key, k->base.name);
 }
 
 static int consume(const char *name) {
@@ -83,11 +83,15 @@ static int consume(const char *name) {
 static int on_timer(void *data) {
     (void)data;
     char name[128];
-    static const uint32_t keys[] = {1 /* Esc */, 30 /* A */};
+    static const uint32_t keys[] = {1 /* Esc */, 30 /* A */, 58 /* Caps Lock */};
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         snprintf(name, sizeof name, "key-%u", keys[i]);
         if (consume(name)) {
-            tap(keys[i]);
+            tap_on(&kb, keys[i]);
+        }
+        snprintf(name, sizeof name, "kb2-key-%u", keys[i]);
+        if (consume(name)) {
+            tap_on(&kb2, keys[i]);
         }
     }
     for (int i = 0; i < MAX_OUTPUTS; i++) {
@@ -155,6 +159,8 @@ bool wlr_backend_start(struct wlr_backend *backend) {
     dir = getenv("XDG_RUNTIME_DIR");
     wlr_keyboard_init(&kb, &kb_impl, "test-kb");
     wl_signal_emit(&backend->events.new_input, &kb.base);
+    wlr_keyboard_init(&kb2, &kb_impl, "test-kb-2");
+    wl_signal_emit(&backend->events.new_input, &kb2.base);
     timer = wl_event_loop_add_timer(wl_display_get_event_loop(display), on_timer, NULL);
     wl_event_source_timer_update(timer, 50);
     fprintf(stderr, "SHIM: ready\n");

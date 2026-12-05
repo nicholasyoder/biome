@@ -211,13 +211,15 @@ Region DecorationFrame::hitTest(
 
     int w = width();
     int h = height();
-    if (local_x < 0 || local_y < 0 || local_x >= w || local_y >= h) {
+    int margin = maximized ? 0 : kOutsideResizeBorder;
+    if (local_x < -margin || local_y < -margin || local_x >= w + margin || local_y >= h + margin) {
         return Region::None;
     }
 
     // Buttons win over every resize check below, even if a theme gives them
     // little/no margin and they sit inside a corner or edge hit zone.
-    QWidget *hit = childAt(local_x, local_y);
+    bool inside = local_x >= 0 && local_y >= 0 && local_x < w && local_y < h;
+    QWidget *hit = inside ? childAt(local_x, local_y) : nullptr;
     if (hit == button_minimize_) {
         return Region::ButtonMinimize;
     }
@@ -234,7 +236,7 @@ Region DecorationFrame::hitTest(
     // choice, not a guarantee every theme makes.
     if (!maximized) {
         // Corners take priority over the plain edges below, giving diagonal
-        // resize a real hit target near each corner.
+        // resize a real hit target near each corner (including the outside ring).
         bool near_left = local_x < kResizeCornerSize;
         bool near_right = local_x >= w - kResizeCornerSize;
         bool near_top = local_y < kResizeCornerSize;
@@ -250,6 +252,19 @@ Region DecorationFrame::hitTest(
         }
         if (near_bottom && near_right) {
             return Region::ResizeSE;
+        }
+
+        if (local_y < 0) {
+            return Region::ResizeN;
+        }
+        if (local_y >= h) {
+            return Region::ResizeS;
+        }
+        if (local_x < 0) {
+            return Region::ResizeW;
+        }
+        if (local_x >= w) {
+            return Region::ResizeE;
         }
 
         // The titlebar row has no border_left_/border_right_ of its own

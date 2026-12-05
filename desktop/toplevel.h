@@ -85,6 +85,8 @@ struct BiomeToplevel {
     wlr_scene_tree *scene_tree = nullptr;
     wlr_scene_tree *content_tree = nullptr;
     wlr_scene_buffer *decoration_strips[biome_decoration::kStripCount] = {};
+    // 0-alpha outside resize grab rects (kOutsideResizeBorder); skipped by wlr_scene renderer.
+    wlr_scene_rect *resize_borders[biome_decoration::kStripCount] = {};
     bool focused = false; // drives which QSS [focused=...] state gets applied
 
     // This window's own QSS-styled frame widget (desktop/decoration_bridge.h).

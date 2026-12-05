@@ -86,10 +86,13 @@ bool shortcuts_suppressed(BiomeServer *server) {
     return shortcuts_inhibited(server);
 }
 
-// Alt-Tab/Alt-Shift-Tab. Not a builtin_keybindings() entry: it spans a whole
-// Alt-hold, and xkb turns Shift+Tab into ISO_Left_Tab, which the table's exact
-// (modmask, keysym) match can't express.
+// Alt-Tab/Alt-Shift-Tab and Esc-to-cancel. Not a builtin_keybindings() entry:
+// it spans a whole Alt-hold, and xkb turns Shift+Tab into ISO_Left_Tab.
 bool handle_switcher_key(BiomeServer *server, xkb_keysym_t sym, uint32_t modifiers) {
+    if (server->switcher.active && sym == XKB_KEY_Escape) {
+        switcher_cancel(server);
+        return true;
+    }
     if (!(modifiers & WLR_MODIFIER_ALT)) {
         return false;
     }
@@ -102,6 +105,15 @@ bool handle_switcher_key(BiomeServer *server, xkb_keysym_t sym, uint32_t modifie
     }
     switcher_cycle(server, (modifiers & WLR_MODIFIER_SHIFT) || sym == XKB_KEY_ISO_Left_Tab);
     return true;
+}
+
+void record_swallowed_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
+    for (const HeldBinding &entry : server->keys->held) {
+        if (entry.keyboard == keyboard && entry.keycode == keycode) {
+            return;
+        }
+    }
+    server->keys->held.push_back(HeldBinding{keyboard, keycode, QString(), nullptr});
 }
 
 // Compiled-in default keybindings, each trigger run through parse_trigger()
@@ -167,7 +179,7 @@ const std::vector<BiomeKeybinding> &builtin_keybindings() {
 } // namespace
 
 bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
-        xkb_keysym_t sym, xkb_keysym_t level0, uint32_t modifiers) {
+        xkb_keysym_t sym, xkb_keysym_t level0, xkb_keysym_t fallback, uint32_t modifiers) {
     // Ctrl-Alt-F1..F12: hand VT switching back to the session/kernel. Taking
     // over a KMS/DRM session puts the console in graphics mode, so the
     // compositor has to notice these and call wlr_session_change_vt() itself.
@@ -187,30 +199,34 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
     }
 
     if (handle_switcher_key(server, sym, modifiers)) {
+        record_swallowed_key(server, keyboard, keycode);
         return true;
     }
 
-    // Built-ins always win on an exact-trigger collision with a portal-
-    // registered shortcut - a deliberate, conservative default. Whether a
-    // portal-bound shortcut should ever be allowed to shadow a built-in is
-    // a real open question (ties back into docs/roadmap.md's "fixed-policy,
-    // not user-configurable" guiding principle) - left for a later step
-    // once there's an actual Forest-side
-    // config entry that wants to do this, rather than guessed at now.
-    for (const BiomeKeybinding &entry : builtin_keybindings()) {
-        if (trigger_matches(entry.trigger, sym, level0, modifiers)) {
-            return entry.invoke(server, modifiers);
-        }
-    }
-
-    for (const PortalBinding &entry : server->keys->portal) {
-        if (trigger_matches(entry.binding.trigger, sym, level0, modifiers)) {
-            if (!entry.binding.invoke(server, modifiers)) {
-                return false;
+    // Exact keysym/level0 match wins over Latin fallback; built-ins win over portal bindings.
+    auto dispatch = [&](xkb_keysym_t fb) {
+        for (const BiomeKeybinding &entry : builtin_keybindings()) {
+            if (trigger_matches(entry.trigger, sym, level0, modifiers, fb)) {
+                return entry.invoke(server, modifiers);
             }
-            server->keys->held.push_back(HeldBinding{keyboard, keycode, entry.owner, entry.release});
-            return true;
         }
+        for (const PortalBinding &entry : server->keys->portal) {
+            if (trigger_matches(entry.binding.trigger, sym, level0, modifiers, fb)) {
+                if (!entry.binding.invoke(server, modifiers)) {
+                    return false;
+                }
+                server->keys->held.push_back(HeldBinding{keyboard, keycode, entry.owner, entry.release});
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (dispatch(XKB_KEY_NoSymbol)) {
+        return true;
+    }
+    if (fallback != XKB_KEY_NoSymbol && dispatch(fallback)) {
+        return true;
     }
 
     return false;
@@ -258,10 +274,6 @@ bool handle_modifier_tap(BiomeServer *server, xkb_keysym_t sym, uint32_t modifie
         }
     }
     return false;
-}
-
-bool handle_switcher_key_release(BiomeServer *server, xkb_keysym_t sym) {
-    return server->switcher.active && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab);
 }
 
 void release_keyboard_bindings(BiomeServer *server, wlr_keyboard *keyboard) {
