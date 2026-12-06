@@ -1,6 +1,6 @@
-# Frame Pacing & Slow-App Fence Gating Design Notes (0.8.0)
+# Frame Pacing & Slow-App Fence Gating Design Notes (0.7.0)
 
-Pre-implementation notes for Biome 0.8.0's frame pacing work in
+Pre-implementation notes for Biome 0.7.0's frame pacing work in
 [`docs/roadmap.md`](roadmap.md). Both parts build on stock wlroots 0.20
 `wlr_scene` and require explicit sync (`linux-drm-syncobj-v1`, Biome 0.6.0).
 

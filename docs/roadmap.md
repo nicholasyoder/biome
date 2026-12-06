@@ -39,7 +39,7 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.7.0 — crash recovery, Vulkan renderer, VRR & DPI (with Forest 0.15.0)
+## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
 
 - **Compositor crash recovery (`biome --supervise`)** ([detail](crash-recovery.md)).
   Tiny socket-holding supervisor keeping `wayland-N` + `.lock` open across
@@ -48,14 +48,16 @@ session logs or design discussion.
   `QT_WAYLAND_RECONNECT=1` when supervised, 3-in-60 s crash-loop cap,
   `PR_SET_CHILD_SUBREAPER` orphan cleanup, and single-launch sibling `-s`
   session lifecycle.
+- **Per-output frame pacing & slow-app fence gating** ([detail](frame-pacing.md)).
+  Per-output `timerfd` late-latching frame clock (`wlr_output->events.present`
+  + `wlr_scene_timer`, bypassed for tearing / VRR direct scanout) plus
+  `wlr_surface_lock_pending` commit fence gating on unsignaled explicit-sync
+  timelines so a slow client cannot stall cursor motion or other windows.
 - **Prefer wlroots' built-in Vulkan renderer (`wlr_vk_renderer`).** Try
   `wlr_vk_renderer` first (falling back to `wlr_renderer_autocreate()` /
   GLES2/pixman unless `WLR_RENDERER` is set). Unlocks hardware input/output
   color transforms and `wlr_scene` shader gamma fallback without maintaining
   a custom renderer; validate across AMD, Intel, NVIDIA, and VMs.
-- **`color-management-v1` / HDR.** Adopt wlroots 0.20's color-management
-  protocol (`wlr_scene_set_color_manager_v1`) once `wlr_vk_renderer` is
-  validated.
 - **Variable Refresh Rate (VRR / adaptive sync).** Auto-enable adaptive sync
   when a visible fullscreen toplevel sits on an output (caching unsupported
   outputs so they aren't re-tested every frame), plus `OutputConfig`
@@ -65,13 +67,11 @@ session logs or design discussion.
   external / 105.6 DPI internal, with diagonal and aspect-ratio sanity guards
   so lying TVs stay at `1.0`).
 
-## 0.8.0 — frame pacing, WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
+## 0.8.0 — color management/HDR, WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Per-output frame pacing & slow-app fence gating** ([detail](frame-pacing.md)).
-  Per-output `timerfd` late-latching frame clock (`wlr_output->events.present`
-  + `wlr_scene_timer`, bypassed for tearing / VRR direct scanout) plus
-  `wlr_surface_lock_pending` commit fence gating on unsignaled explicit-sync
-  timelines so a slow client cannot stall cursor motion or other windows.
+- **`color-management-v1` / HDR.** Adopt wlroots 0.20's color-management
+  protocol (`wlr_scene_set_color_manager_v1`) once `wlr_vk_renderer` is
+  validated.
 - **Configurable WM hotkeys & touchpad gestures (needs design with Forest).**
   Add window management actions (`Super+Arrows` 12-column snapping / maximize
   / minimize, `Alt+F4` close, `Alt+Space` window menu, `Super+drag` /
