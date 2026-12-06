@@ -11,7 +11,7 @@
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vchord <ctrl-alt-2|ctrl-alt-f1|alt-tab|alt-tab-quick|alt-tab-esc>  send
+//   vchord <ctrl-alt-2|ctrl-alt-f1|ctrl-alt-k|alt-tab|alt-tab-quick|alt-tab-esc|logo-tap>  send
 //        a chord via virtual-keyboard-unstable-v1
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
@@ -929,7 +929,7 @@ static int run_vchord(const char *chord) {
     }
     static const char keymap[] =
         "xkb_keymap {\n"
-        "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <LALT> = 64; <FK01> = 67; };\n"
+        "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <AC08> = 45; <LALT> = 64; <FK01> = 67; <LWIN> = 133; };\n"
         "xkb_types {\n"
         "  type \"ONE_LEVEL\" { modifiers = none; };\n"
         "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
@@ -940,16 +940,20 @@ static int run_vchord(const char *chord) {
         "  key <AE02> { [ 2 ] };\n"
         "  key <TAB> { [ Tab ] };\n"
         "  key <LCTL> { [ Control_L ] };\n"
+        "  key <AC08> { [ k ] };\n"
         "  key <LALT> { [ Alt_L ] };\n"
         "  key <FK01> { type = \"CTRL+ALT\", [ F1, XF86Switch_VT_1 ] };\n"
+        "  key <LWIN> { [ Super_L ] };\n"
         "  modifier_map Control { <LCTL> };\n"
         "  modifier_map Mod1 { <LALT> };\n"
+        "  modifier_map Mod4 { <LWIN> };\n"
         "};\n"
         "};\n";
     uint32_t keycode = 0;
     uint32_t mods = 12; // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
     uint32_t then = 0;  // second key pressed while still holding mods
     int release_mods_first = 0; // Alt up while the key is still down (quick Alt+Tab)
+    int bare_mod_tap = 0;       // lone modifier press + release (e.g. Super_L)
     if (!strcmp(chord, "alt-tab-esc")) {
         keycode = 15; // KEY_TAB
         then = 1;     // KEY_ESC
@@ -962,9 +966,15 @@ static int run_vchord(const char *chord) {
         keycode = 3; // KEY_2
     } else if (!strcmp(chord, "ctrl-alt-f1")) {
         keycode = 59; // KEY_F1
+    } else if (!strcmp(chord, "ctrl-alt-k")) {
+        keycode = 37; // KEY_K
     } else if (!strcmp(chord, "alt-tab")) {
         keycode = 15; // KEY_TAB
         mods = 8; // WLR_MODIFIER_ALT
+    } else if (!strcmp(chord, "logo-tap")) {
+        keycode = 125; // KEY_LEFTMETA
+        mods = 64; // WLR_MODIFIER_LOGO
+        bare_mod_tap = 1;
     } else {
         fprintf(stderr, "unknown chord %s\n", chord);
         return 2;
@@ -978,20 +988,28 @@ static int run_vchord(const char *chord) {
     close(fd);
     wl_display_roundtrip(display);
     usleep(50000);
-    zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
-    zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
-    if (release_mods_first) {
+    if (bare_mod_tap) {
         zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
-        // Repeat press while the key is still down after modifiers came up.
-        zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
-    }
-    zwp_virtual_keyboard_v1_key(vk, 3, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
-    if (then) {
-        zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_PRESSED);
-        zwp_virtual_keyboard_v1_key(vk, 5, then, WL_KEYBOARD_KEY_STATE_RELEASED);
-    }
-    if (!release_mods_first) {
+        zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+        zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
+        zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
         zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+    } else {
+        zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
+        zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+        if (release_mods_first) {
+            zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+            // Repeat press while the key is still down after modifiers came up.
+            zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+        }
+        zwp_virtual_keyboard_v1_key(vk, 3, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+        if (then) {
+            zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_PRESSED);
+            zwp_virtual_keyboard_v1_key(vk, 5, then, WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
+        if (!release_mods_first) {
+            zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+        }
     }
     wl_display_roundtrip(display);
     zwp_virtual_keyboard_v1_destroy(vk);

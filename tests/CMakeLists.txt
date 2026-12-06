@@ -88,6 +88,8 @@ target_include_directories(log_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(log_test PRIVATE PkgConfig::WLROOTS)
 add_test(NAME log COMMAND log_test)
 
+add_subdirectory(fuzz)
+
 # Headless integration scenarios (tests/integration/run.sh).
 find_program(DBUS_RUN_SESSION dbus-run-session)
 option(BIOME_INTEGRATION_TESTS "Headless biome integration tests (needs dbus-run-session)" ON)
@@ -130,13 +132,19 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     target_include_directories(biome_test_client PRIVATE ${itest_dir})
     target_link_libraries(biome_test_client PRIVATE PkgConfig::WAYLAND_CLIENT)
 
+    pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    add_executable(biome_portal_test integration/portal_test.c)
+    target_link_libraries(biome_portal_test PRIVATE PkgConfig::GIO)
+
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})
         set_tests_properties(integration.${scenario} PROPERTIES TIMEOUT 60)
     endforeach()
+elseif(BIOME_INTEGRATION_TESTS)
+    message(WARNING "dbus-run-session not found; skipping headless integration tests")
 endif()

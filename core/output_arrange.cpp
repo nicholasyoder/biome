@@ -3,6 +3,7 @@
 #include "core/output_arrange.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace {
@@ -174,7 +175,7 @@ wlr_box effective_layout_box(int x, int y, int width, int height, int transform,
     if (transform & 1) {
         std::swap(width, height);
     }
-    if (scale <= 0.0f) {
+    if (!std::isfinite(scale) || scale <= 0.0f) {
         scale = 1.0f;
     }
     return wlr_box{x, y, static_cast<int>(width / scale), static_cast<int>(height / scale)};

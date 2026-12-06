@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Enable full RELRO linker hardening, run headless integration (including GlobalShortcuts portal) tests and deterministic parser fuzz targets in CTest and RPM `%check`, add `qt6-qtsvg` to package dependencies, and reject non-finite output scale and refresh values
   - Alt+Tab polish (quick taps switch without flashing the switcher, Esc cancels, the first Tab starts from the focused window, and a tap onto an X11 window no longer leaves Tab stuck down), a 6 px invisible resize border around window frames, Caps Lock / Num Lock shared across keyboards, and global shortcuts that work on non-Latin layouts
   - Fix X11 apps that ask to start fullscreen or maximized, Wine games stuck fullscreen after going windowed, and occasional stalls before X11 windows appear; X11 apps now follow Biome's cursor theme and size
   - Run monitors without a configured mode at their highest refresh rate, apply night-light gamma together with frame updates, and use realtime scheduling when the system permits it
