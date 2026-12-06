@@ -21,7 +21,7 @@ Builds default to `BIOME_DEV_BUILD=ON` (ALT+Escape quits the compositor, debug-l
 ### Dependencies
 
 - `wlroots-0.20` (pkg-config)
-- `wayland-server`, `wayland-protocols`, `xkbcommon`, `pixman`, `glib-2.0`
+- `wayland-server`, `wayland-protocols`, `xkbcommon`, `pixman`, `libinput`, `glib-2.0`
 - `xcb-ewmh`, Qt 6 Widgets
 - `ForestTheme` CMake package (header-only theme loader from the [Forest](https://github.com/nicholasyoder/forest) repo, `forest-theme-devel` package; build-time only)
 
@@ -29,8 +29,8 @@ On Fedora:
 
 ```bash
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config wlroots-devel wayland-devel \
-  wayland-protocols-devel libxkbcommon-devel pixman-devel glib2-devel \
-  qt6-qtbase-devel xcb-util-wm-devel forest-theme-devel
+  wayland-protocols-devel libxkbcommon-devel pixman-devel libinput-devel \
+  glib2-devel qt6-qtbase-devel xcb-util-wm-devel forest-theme-devel
 ```
 
 If `forest-theme-devel` isn't installed system-wide (e.g. Forest is only staged
@@ -44,7 +44,7 @@ The path is cached, so later rebuilds don't need it again.
 ```bash
 sudo dnf install rpm-build rpmdevtools           # once; plus the build deps above
 mkdir -p rpmbuild/SOURCES
-git archive --prefix=biome-0.5.0/ -o rpmbuild/SOURCES/biome-0.5.0.tar.gz HEAD   # stands in for the release tarball the spec expects
+git archive --prefix=biome-0.6.0/ -o rpmbuild/SOURCES/biome-0.6.0.tar.gz HEAD   # stands in for the release tarball the spec expects
 rpmbuild -ba --define "_topdir $PWD/rpmbuild" packaging/biome.spec
 ```
 

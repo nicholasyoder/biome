@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.5.0
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -59,6 +59,45 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Sun Dec 06 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.6.0-1
+- Enable full RELRO linker hardening, run headless integration (including
+  GlobalShortcuts portal) tests and deterministic parser fuzz targets in CTest
+  and RPM `%%check`, add `qt6-qtsvg` to package dependencies, and reject
+  non-finite output scale and refresh values
+- Alt+Tab polish (quick taps switch without flashing the switcher, Esc cancels,
+  the first Tab starts from the focused window, and a tap onto an X11 window no
+  longer leaves Tab stuck down), a 6 px invisible resize border around window
+  frames, Caps Lock / Num Lock shared across keyboards, and global shortcuts
+  that work on non-Latin layouts
+- Fix X11 apps that ask to start fullscreen or maximized, Wine games stuck
+  fullscreen after going windowed, and occasional stalls before X11 windows
+  appear; X11 apps now follow Biome's cursor theme and size
+- Run monitors without a configured mode at their highest refresh rate, apply
+  night-light gamma together with frame updates, and use realtime scheduling
+  when the system permits it
+- Enable touchpad support out of the box (tap-to-click, tap-and-drag,
+  two-finger right-click and natural scrolling, disable-while-typing) with
+  live-reloaded `[Touchpad]` settings in `Biome.conf`
+- Mark windows urgent when an app requests activation with an unknown, expired,
+  or rejected xdg-activation token instead of silently dropping the request
+- Add `keyboard-shortcuts-inhibit` (so VMs, RDP/VNC, and shortcut recorders can
+  capture compositor shortcuts while focused), bump `wl_compositor` to v6 for
+  preferred buffer scale and transform hints, and enable
+  `color-representation-v1` for accurate video color and alpha handling
+- Add explicit sync (`linux-drm-syncobj-v1`) when the renderer and backend
+  support DRM syncobj timelines for smoother frame pacing in Vulkan, Wayland,
+  and Xwayland apps
+- Harden session lock, modal overlays, and icon loading: reject drag-and-drop
+  and revoke per-window capture handles while locked, suppress non-VT global
+  shortcuts behind exclusive overlay prompts, and guard desktop/icon file
+  loading against path traversal, non-regular files, and oversized images
+- Recover automatically from GPU resets by recreating the renderer, allocator,
+  and outputs instead of freezing the session, and rate-limit repeated GPU
+  context-lost log floods
+- Add `security-context-v1` and privileged Wayland global filtering so
+  sandboxed apps (Flatpak, Snap) and Xwayland cannot access screen capture,
+  clipboard snooping, synthetic input, or shell-control protocols
+
 * Wed Dec 02 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.5.0-1
 - Add `ext-data-control-v1` for clipboard managers while keeping
   `wlr-data-control-unstable-v1` for legacy clients
