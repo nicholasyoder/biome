@@ -1,0 +1,6 @@
+[Outputs]
+DP-1\scale=nan
+DP-2\scale=inf
+DP-3\scale=-2
+DP-4\transform=bogus
+DP-4\x=100

@@ -20,8 +20,12 @@ public:
 
 private:
     friend BiomeConfig load_biome_config();
+    friend BiomeConfig load_biome_config_file(const QString &path);
     QMap<QString, QVariant> values_;
 };
+
+// Read a single INI file without drop-ins or /etc/xdg fallbacks (for tests/fuzzing).
+BiomeConfig load_biome_config_file(const QString &path);
 
 // Fresh read of every config source, uncached.
 BiomeConfig load_biome_config();

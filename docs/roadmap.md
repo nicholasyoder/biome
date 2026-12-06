@@ -39,14 +39,6 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.6.0 — security, protocols & quick wins (with Forest 0.14.0)
-
-- **Testing & hardening.** Enable headless integration tests in `biome.spec`
-  `%check`, promote the `GlobalShortcuts` portal test into CTest, add
-  `LINKER:-z,relro,-z,now` and `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in CMake,
-  and add deterministic replayable fuzz targets (`trigger`, `app_icon`,
-  `output_config`).
-
 ## 0.7.0 — crash recovery, Vulkan renderer, VRR & DPI (with Forest 0.15.0)
 
 - **Compositor crash recovery (`biome --supervise`)** ([detail](crash-recovery.md)).

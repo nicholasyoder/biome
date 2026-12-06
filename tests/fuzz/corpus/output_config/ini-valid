@@ -1,0 +1,10 @@
+[Outputs]
+DP-1\enabled=true
+DP-1\mode=3840x2160@60.000
+DP-1\scale=1.5
+DP-1\x=0
+DP-1\y=0
+DP-1\transform=90
+DP-1\rgb_range=full
+HDMI-A-1\enabled=false
+HDMI-A-1\rgb_range=limited

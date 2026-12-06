@@ -813,3 +813,22 @@ external theme without one gets unstyled menus. `builtin.qss` carries a copy.
 
 Icon `url()`s must be absolute paths (Qt resolves relative ones against the
 process cwd). Built-in `:/biome/decoration/icons/*.svg` are dark-coloured.
+
+## Testing & fuzzing (`tests/`, `tests/fuzz/`)
+
+- **Headless integration suite (`tests/integration/`):** runs under
+  `dbus-run-session` with `WLR_BACKENDS=headless WLR_RENDERER=pixman` in both
+  local `ctest` and `biome.spec` `%check` (`BIOME_INTEGRATION_TESTS=ON`).
+  `GlobalShortcuts` is exercised by `biome_portal_test` over GLib/GDBus
+  (matching `xdg-desktop-portal`'s wire layer) rather than QtDBus, covering
+  signatures, optional `description`, bind policy, collisions, `Session.Close`,
+  caller disconnect cleanup, and live `Activated`/`Deactivated` delivery.
+- **Deterministic replayable fuzz targets (`tests/fuzz/`):** `trigger`,
+  `app_icon`, and `output_config` each implement `LLVMFuzzerTestOneInput()`
+  with invariant traps. Normal builds link them against `replay.c` (sorted
+  corpus files + fixed-seed pseudo-random inputs) so `ctest` runs them with
+  GCC or Clang; `-DBIOME_BUILD_FUZZERS=ON` (Clang) builds real
+  `libFuzzer` + ASan/UBSan binaries.
+- **Linker hardening:** `CMakeLists.txt` enables `LINKER:-z,relro,-z,now` and
+  `CMAKE_EXPORT_COMPILE_COMMANDS=ON` so local builds match distro full-RELRO /
+  immediate-binding semantics.

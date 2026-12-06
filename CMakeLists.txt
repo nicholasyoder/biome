@@ -1,9 +1,17 @@
-cmake_minimum_required(VERSION 3.16)
-# C: the integration test client and shim (tests/integration).
+cmake_minimum_required(VERSION 3.18)
+# C: the integration test client, shim, and fuzz replay harness.
 project(biome VERSION 0.5.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Match distro full-RELRO / immediate binding in local builds too.
+include(CheckLinkerFlag)
+check_linker_flag(CXX "LINKER:-z,relro,-z,now" BIOME_LINKER_FULL_RELRO)
+if(BIOME_LINKER_FULL_RELRO)
+    add_link_options("LINKER:-z,relro,-z,now")
+endif()
 
 # Off for distro packages (debian/rules): drops the ALT+Escape kill chord and
 # defaults logging to info instead of debug.

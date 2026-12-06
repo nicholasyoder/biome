@@ -44,6 +44,14 @@ QStringList BiomeConfig::child_groups(const QString &group) const {
     return groups;
 }
 
+BiomeConfig load_biome_config_file(const QString &path) {
+    BiomeConfig c;
+    QSettings settings(path, QSettings::IniFormat);
+    settings.setFallbacksEnabled(false);
+    merge_from(settings, c.values_);
+    return c;
+}
+
 BiomeConfig load_biome_config() {
     BiomeConfig c;
     const QDir drop_ins(kSystemDropInDir);

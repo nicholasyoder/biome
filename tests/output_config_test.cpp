@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include "core/config.h"
 #include "core/output_config.h"
 
+#include <QFile>
 #include <QString>
 #include <QTemporaryDir>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -71,8 +74,22 @@ int main() {
     expect(m && m->width == 2560 && m->refresh_mhz == 0, "mode: no refresh, upper X, whitespace");
     m = mode("1280x720@bogus");
     expect(m && m->width == 1280 && m->refresh_mhz == 0, "mode: bad refresh ignored");
+    m = mode("1280x720@inf");
+    expect(m && m->width == 1280 && m->refresh_mhz == 0, "mode: inf refresh ignored");
+    m = mode("1280x720@1e300");
+    expect(m && m->width == 1280 && m->refresh_mhz == 0, "mode: huge refresh ignored");
     expect(!mode("preferred") && !mode("Preferred") && !mode(""), "mode: preferred");
     expect(!mode("garbage") && !mode("x1080") && !mode("1920x") && !mode("-1x5"), "mode: malformed");
+
+    // Non-finite scale values must fall back to 1.0 instead of propagating NaN/inf.
+    const QString bad_ini = home.filePath(QStringLiteral("bad.conf"));
+    QFile f(bad_ini);
+    expect(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "open bad.conf");
+    f.write("[Outputs]\nDP-9\\scale=nan\nDP-10\\scale=inf\n");
+    f.close();
+    const auto bad = load_output_configs(load_biome_config_file(bad_ini));
+    expect(bad.count("DP-9") == 1 && bad.at("DP-9").scale == 1.0, "nan scale falls back to 1.0");
+    expect(bad.count("DP-10") == 1 && bad.at("DP-10").scale == 1.0, "inf scale falls back to 1.0");
 
     if (failures != 0) {
         return EXIT_FAILURE;

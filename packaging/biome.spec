@@ -12,16 +12,21 @@ BuildRequires:  gcc-c++
 BuildRequires:  cmake
 BuildRequires:  pkgconfig(wlroots-0.20)
 BuildRequires:  pkgconfig(wayland-server)
+BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-protocols)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(pixman-1)
 BuildRequires:  pkgconfig(libinput)
 BuildRequires:  pkgconfig(glib-2.0)
+BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(xcb-ewmh)
 BuildRequires:  cmake(Qt6Widgets)
 BuildRequires:  cmake(ForestTheme) >= 0.12.0
+BuildRequires:  qt6-qtsvg
+BuildRequires:  dbus-daemon
 
 Requires:       xorg-x11-server-Xwayland
+Requires:       qt6-qtsvg
 Recommends:     xdg-desktop-portal
 Recommends:     xdg-desktop-portal-wlr
 
@@ -34,7 +39,7 @@ like sway or river; policy is fixed in code.
 %autosetup
 
 %build
-%cmake -DCMAKE_BUILD_TYPE=Release -DBIOME_DEV_BUILD=OFF -DBIOME_INTEGRATION_TESTS=OFF
+%cmake -DCMAKE_BUILD_TYPE=Release -DBIOME_DEV_BUILD=OFF -DBIOME_INTEGRATION_TESTS=ON
 %cmake_build
 
 %install

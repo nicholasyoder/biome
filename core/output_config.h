@@ -40,11 +40,13 @@ struct OutputConfig {
 };
 
 // "WIDTHxHEIGHT[@HZ]"; nullopt for "preferred" or malformed input (logged).
+class BiomeConfig;
 class QString;
 std::optional<OutputConfig::Mode> parse_mode(const QString &raw, const QString &connector);
 
 // Per-connector overrides keyed by wlr connector name. Malformed fields log
 // a warning and keep OutputConfig{}'s defaults. Startup-only.
+std::unordered_map<std::string, OutputConfig> load_output_configs(const BiomeConfig &settings);
 std::unordered_map<std::string, OutputConfig> load_output_configs();
 
 // Writes these connectors' entries to the user Biome.conf (never conf.d), in

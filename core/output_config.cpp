@@ -31,7 +31,7 @@ std::optional<OutputConfig::Mode> parse_mode(const QString &raw, const QString &
     if (at_pos >= 0) {
         bool ok = false;
         const double refresh_hz = rest.mid(at_pos + 1).toDouble(&ok);
-        if (ok && refresh_hz > 0) {
+        if (ok && std::isfinite(refresh_hz) && refresh_hz > 0.0 && refresh_hz <= 1000000.0) {
             refresh_mhz = static_cast<int>(std::llround(refresh_hz * 1000.0));
         } else {
             qWarning() << "Biome: output" << connector << "has malformed refresh in mode" << raw
@@ -100,7 +100,7 @@ QString format_rgb_range(OutputConfig::RgbRange range) {
 double parse_scale(const QString &raw, const QString &connector) {
     bool ok = false;
     const double scale = raw.toDouble(&ok);
-    if (!ok || scale <= 0.0 || scale > 10.0) {
+    if (!ok || !std::isfinite(scale) || scale <= 0.0 || scale > 10.0) {
         qWarning() << "Biome: output" << connector << "has invalid scale" << raw
                    << "- using 1.0";
         return 1.0;
@@ -135,7 +135,7 @@ QString format_scale(double scale) {
 
 } // namespace
 
-std::unordered_map<std::string, OutputConfig> load_output_configs() {
+std::unordered_map<std::string, OutputConfig> load_output_configs(const BiomeConfig &settings) {
     std::unordered_map<std::string, OutputConfig> result;
 
     // Connector names become QSettings group names (Qt writes nested groups
@@ -145,7 +145,6 @@ std::unordered_map<std::string, OutputConfig> load_output_configs() {
     // "<type>-<index>" (eDP-1, HDMI-A-1, DP-1, ...) per the kernel's
     // connector-type table, and the nested dev backends use "WL-<n>"/
     // "X11-<n>".
-    const BiomeConfig &settings = biome_config();
     const QStringList connectors = settings.child_groups("Outputs");
     for (const QString &connector : connectors) {
         const QString group = "Outputs/" + connector + '/';
@@ -171,6 +170,10 @@ std::unordered_map<std::string, OutputConfig> load_output_configs() {
     }
 
     return result;
+}
+
+std::unordered_map<std::string, OutputConfig> load_output_configs() {
+    return load_output_configs(biome_config());
 }
 
 void save_output_configs(const std::vector<std::pair<std::string, OutputConfig>> &configs) {
