@@ -180,18 +180,19 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     auto menu_key = [&]() {
         bool consumed = false;
         for (int i = 0; i < nsyms; i++) {
-            consumed |= window_menu_key(server, keycode, syms[i], pressed);
+            consumed |= window_menu_key(server, keyboard->wlr, event->keycode, syms[i]);
         }
         if (nsyms == 0) {
-            consumed = window_menu_key(server, keycode, XKB_KEY_NoSymbol, pressed);
+            consumed = window_menu_key(server, keyboard->wlr, event->keycode, XKB_KEY_NoSymbol);
         }
         return consumed;
     };
-    if (!chord && menu_key()) {
+    if (pressed && !chord && menu_key()) {
         return;
     }
     for (int i = 0; pressed && i < nsyms; i++) {
         if (syms[i] == XKB_KEY_Escape && touch_identify_dismiss(server)) {
+            record_swallowed_key(server, keyboard->wlr, event->keycode);
             return;
         }
     }

@@ -3,6 +3,7 @@
 #include "desktop/window_menu.h"
 
 #include "core/cursor.h"
+#include "core/keybindings.h"
 #include "decoration/menu.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/qt_buffer.h"
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <linux/input-event-codes.h>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,7 +53,6 @@ struct BiomeWindowMenu {
     Panel panels[2];
     // The press that began a click was inside the menu, so its release may activate.
     bool armed = false;
-    std::set<uint32_t> swallowed_keys;
 };
 
 
@@ -515,18 +514,17 @@ bool window_menu_button(BiomeServer *server, uint32_t time_msec, uint32_t button
     return true;
 }
 
-bool window_menu_key(BiomeServer *server, uint32_t keycode, xkb_keysym_t sym, bool pressed) {
+bool window_menu_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode, xkb_keysym_t sym) {
     BiomeWindowMenu &g = *server->window_menu;
-    if (!pressed) {
-        return g.swallowed_keys.erase(keycode) > 0;
-    }
     if (!window_menu_active(server)) {
         return false;
     }
     if (is_modifier(sym)) {
         return false;
     }
-    g.swallowed_keys.insert(keycode);
+    // Record before activating: Minimize/Close/Move-to-workspace change focus
+    // synchronously and keys_for_enter() must omit this key.
+    record_swallowed_key(server, keyboard, keycode);
 
     Panel &main = g.panels[0];
     Panel &sub = g.panels[1];

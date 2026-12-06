@@ -179,6 +179,8 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, 
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         last_key_serial = serial;
         say("key %u", key);
+    } else {
+        say("key-up %u", key);
     }
 }
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
@@ -980,11 +982,13 @@ static int run_vchord(const char *chord) {
     zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
     if (release_mods_first) {
         zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+        // Repeat press while the key is still down after modifiers came up.
+        zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
     }
-    zwp_virtual_keyboard_v1_key(vk, 2, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_key(vk, 3, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
     if (then) {
-        zwp_virtual_keyboard_v1_key(vk, 3, then, WL_KEYBOARD_KEY_STATE_PRESSED);
-        zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_RELEASED);
+        zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_PRESSED);
+        zwp_virtual_keyboard_v1_key(vk, 5, then, WL_KEYBOARD_KEY_STATE_RELEASED);
     }
     if (!release_mods_first) {
         zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);

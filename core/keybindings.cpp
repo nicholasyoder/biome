@@ -22,9 +22,9 @@ struct PortalBinding {
     std::function<void()> release;
 };
 
-// A key currently held down that triggered a portal binding. `release` is
-// cleared if the session ends mid-hold; the entry stays so the release is
-// still swallowed.
+// A physical key currently held down whose press Biome swallowed. Portal
+// bindings attach an owner and release callback (cleared if the session ends
+// mid-hold; the entry stays so the release is still swallowed).
 struct HeldBinding {
     wlr_keyboard *keyboard;
     uint32_t keycode;
@@ -36,7 +36,7 @@ struct HeldBinding {
 
 struct BiomeKeys {
     std::vector<PortalBinding> portal;
-    std::vector<HeldBinding> held; // portal-bound keys still down
+    std::vector<HeldBinding> held; // swallowed keys still down
     ModifierTap tap;
 };
 
@@ -117,11 +117,20 @@ bool swallowed_key_held(BiomeServer *server, wlr_keyboard *keyboard, uint32_t ke
 }
 
 // Idempotent: key repeat re-reports the same press.
-void record_swallowed_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
+void record_swallowed(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
         const QString &owner = QString(), std::function<void()> release = nullptr) {
     if (!swallowed_key_held(server, keyboard, keycode)) {
         server->keys->held.push_back(HeldBinding{keyboard, keycode, owner, std::move(release)});
     }
+}
+
+void erase_swallowed(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
+    std::vector<HeldBinding> &held = server->keys->held;
+    held.erase(
+        std::remove_if(held.begin(), held.end(), [keyboard, keycode](const HeldBinding &entry) {
+            return entry.keyboard == keyboard && entry.keycode == keycode;
+        }),
+        held.end());
 }
 
 // Compiled-in default keybindings, each trigger run through parse_trigger()
@@ -197,17 +206,25 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
             unsigned vt = static_cast<unsigned>(sym - XKB_KEY_XF86Switch_VT_1 + 1);
             wlr_session_change_vt(server->session, vt);
         }
+        record_swallowed(server, keyboard, keycode);
         return true;
     }
 
     // Suppress non-VT shortcuts while locked or under an exclusive overlay so
-    // keystrokes go to the lock screen / modal prompt.
+    // keystrokes go to the lock screen / modal prompt. Keep swallowing repeats
+    // of a key already held from before suppression began.
     if (shortcuts_suppressed(server)) {
-        return false;
+        return swallowed_key_held(server, keyboard, keycode);
     }
 
     if (handle_switcher_key(server, sym, modifiers)) {
-        record_swallowed_key(server, keyboard, keycode);
+        record_swallowed(server, keyboard, keycode);
+        return true;
+    }
+
+    // Repeat of a press already swallowed (held shortcut, or Tab after Alt came
+    // up): don't re-fire bindings or strand the client with an unpaired press.
+    if (swallowed_key_held(server, keyboard, keycode)) {
         return true;
     }
 
@@ -215,7 +232,14 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
     auto dispatch = [&](xkb_keysym_t fb) {
         for (const BiomeKeybinding &entry : builtin_keybindings()) {
             if (trigger_matches(entry.trigger, sym, level0, modifiers, fb)) {
-                return entry.invoke(server, modifiers);
+                // Record before invoke so synchronous focus changes (workspace
+                // switch) omit this key in keys_for_enter().
+                record_swallowed(server, keyboard, keycode);
+                if (!entry.invoke(server, modifiers)) {
+                    erase_swallowed(server, keyboard, keycode);
+                    return false;
+                }
+                return true;
             }
         }
         for (const PortalBinding &entry : server->keys->portal) {
@@ -223,7 +247,7 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
                 if (!entry.binding.invoke(server, modifiers)) {
                     return false;
                 }
-                record_swallowed_key(server, keyboard, keycode, entry.owner, entry.release);
+                record_swallowed(server, keyboard, keycode, entry.owner, entry.release);
                 return true;
             }
         }
@@ -233,14 +257,7 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
     if (dispatch(XKB_KEY_NoSymbol)) {
         return true;
     }
-    if (fallback != XKB_KEY_NoSymbol && dispatch(fallback)) {
-        return true;
-    }
-
-    // Repeat of a press that was already swallowed (a held shortcut key whose
-    // modifiers changed, e.g. Tab once Alt came up): its release is swallowed
-    // too, so forwarding this would strand the client with an unpaired press.
-    return swallowed_key_held(server, keyboard, keycode);
+    return fallback != XKB_KEY_NoSymbol && dispatch(fallback);
 }
 
 bool handle_key_release(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
@@ -303,6 +320,10 @@ void release_keyboard_bindings(BiomeServer *server, wlr_keyboard *keyboard) {
             entry.release();
         }
     }
+}
+
+void record_swallowed_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode) {
+    record_swallowed(server, keyboard, keycode);
 }
 
 size_t keys_for_enter(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP]) {

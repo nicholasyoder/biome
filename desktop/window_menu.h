@@ -34,5 +34,5 @@ void window_menu_motion(BiomeServer *server, double lx, double ly);
 // Returns true if consumed (always, while active).
 bool window_menu_button(BiomeServer *server, uint32_t time_msec, uint32_t button, bool pressed);
 
-// Returns true if the key event was consumed. Modifier keys are never consumed.
-bool window_menu_key(BiomeServer *server, uint32_t keycode, xkb_keysym_t sym, bool pressed);
+// Key press hook; returns true if consumed. Modifier keys are never consumed.
+bool window_menu_key(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode, xkb_keysym_t sym);
