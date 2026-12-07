@@ -41,13 +41,6 @@ session logs or design discussion.
 
 ## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
 
-- **Compositor crash recovery (`biome --supervise`)** ([detail](crash-recovery.md)).
-  Tiny socket-holding supervisor keeping `wayland-N` + `.lock` open across
-  compositor restarts, sealed 1-page `lock-state` `memfd` engaging the black
-  lock layer before `wlr_backend_start()` if crashed while locked,
-  `QT_WAYLAND_RECONNECT=1` when supervised, 3-in-60 s crash-loop cap,
-  `PR_SET_CHILD_SUBREAPER` orphan cleanup, and single-launch sibling `-s`
-  session lifecycle.
 - **Per-output frame pacing & slow-app fence gating** ([detail](frame-pacing.md)).
   Per-output `timerfd` late-latching frame clock (`wlr_output->events.present`
   + `wlr_scene_timer`, bypassed for tearing / VRR direct scanout) plus

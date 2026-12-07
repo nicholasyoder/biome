@@ -832,3 +832,54 @@ process cwd). Built-in `:/biome/decoration/icons/*.svg` are dark-coloured.
 - **Linker hardening:** `CMakeLists.txt` enables `LINKER:-z,relro,-z,now` and
   `CMAKE_EXPORT_COMPILE_COMMANDS=ON` so local builds match distro full-RELRO /
   immediate-binding semantics.
+
+## Compositor crash recovery (`core/supervisor.{h,cpp}`, `core/lock_state.{h,cpp}`)
+
+`biome --supervise [-s <cmd>]` enters a Qt-free, wlroots-free supervisor early
+in `main()` that keeps the Wayland listening socket alive across compositor
+crashes while keeping Biome decoupled from any shell's session manager or
+locker.
+
+- **Identity & signal loop:** renames `/proc/<pid>/comm` to `biome-supervise`
+  (`PR_SET_NAME`) so `pkill -x biome` targets only the compositor child, and
+  enables `PR_SET_CHILD_SUBREAPER`. Blocks `SIGTERM`/`SIGINT`/`SIGHUP`/`SIGCHLD`
+  with no-op handlers (never `SIG_IGN`) and drives supervision with
+  `sigtimedwait()` (plus `ppoll()` during the brief startup readiness pipe
+  handshake); forked children restore default signal dispositions and masks.
+- **Socket & fd handoff:** opens and verifies a private (`0700`, UID-owned,
+  `O_NOFOLLOW`) `XDG_RUNTIME_DIR` fd, acquires `wayland-N.lock` (`flock`),
+  unlinks only a UID-owned stale socket, binds via
+  `/proc/self/fd/<runtime_fd>/wayland-N`, and listens. Each compositor child
+  receives only `--socket-fd`, `--display-name`, `--lock-state-fd`, and
+  `--ready-fd` (all immediately clamped `FD_CLOEXEC` in the child; `runtime_fd`
+  and `lock_fd` never cross `execv`) and calls `wl_display_add_socket_fd()`.
+  Socket and lockfile are unlinked while holding `lock_fd` on session end.
+- **Fail-closed lock state:** supervisor allocates a single pre-faulted
+  (`pwrite`) sealed `memfd` (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`). The
+  child verifies regular file, exact page size, required seals, and writable
+  state, `mmap(MAP_SHARED)`s it, and immediately `close()`s the fd.
+  `session_lock.cpp` atomically stores `1u` on lock acceptance and `0u` on real
+  unlock (never on abnormal lock-client death). On restart, a non-zero page
+  calls `session_lock_restore_locked()` before `wl_display_add_socket_fd()` and
+  `wlr_backend_start()`, engaging opaque black `lock_rect`s (`lock.abandoned =
+  false`, `lock.active = nullptr`) so outputs are born covered until a locker
+  reclaims `ext-session-lock-v1`.
+- **Sibling `-s` & `QT_WAYLAND_RECONNECT`:** `-s <cmd>` launches once after the
+  first compositor signals readiness (`READY [<DISPLAY>]\n`), inheriting
+  `WAYLAND_DISPLAY`, `QT_WAYLAND_RECONNECT=1`, and Xwayland `DISPLAY` if any; it
+  stays alive across compositor restarts, and exiting `-s` terminates Biome and
+  ends the session with `-s`'s status. Direct/unsupervised `biome` explicitly
+  unsets `QT_WAYLAND_RECONNECT`.
+- **Limits, fatal exits & orphan reaping:** 3 crashes within 60 s end the
+  session (`exit 1`); non-restartable child failures (`kBiomeExitFatal = 78`:
+  invalid handoff args, lock-state verification failure, backend/renderer/
+  allocator/socket init failure) end immediately without restarting. Session
+  teardown scans `/proc` with raw `SYS_getdents64` + `openat`/`read` (zero heap
+  allocation) and runs `SIGTERM` → 2 s grace → `SIGKILL` on remaining
+  descendants.
+- **Post-crash incident marker:** before restarting Biome, supervisor atomically
+  writes `0600` `$XDG_RUNTIME_DIR/biome-crash-incident` (key=value lines:
+  `timestamp`, `epoch`, `display`, `supervisor_pid`, `signal`, `exit_status`,
+  `count`), coalescing `count` while an unclaimed marker from the same
+  `supervisor_pid` still exists so a shell can claim it via atomic rename after
+  unlock.

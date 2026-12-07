@@ -12,6 +12,10 @@ pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
 
 add_executable(biome
     main.cpp
+    lock_state.h
+    lock_state.cpp
+    supervisor.h
+    supervisor.cpp
     log.h
     log.cpp
     renderer.h

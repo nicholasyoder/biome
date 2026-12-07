@@ -9,7 +9,9 @@
 
 #include "core/cursor.h"
 #include "core/input.h"
+#include "core/lock_state.h"
 #include "core/log.h"
+#include "core/supervisor.h"
 #include "core/touch.h"
 #include "core/keybindings.h"
 #include "core/output.h"
@@ -39,6 +41,7 @@
 #include <QApplication>
 
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -138,9 +141,200 @@ void set_realtime_priority() {
     }
 }
 
+bool parse_handoff_fd(const char *s, int *out) {
+    if (s == nullptr || s[0] == '\0') {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    const long val = strtol(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || val < 3 || val > INT_MAX) {
+        return false;
+    }
+    *out = static_cast<int>(val);
+    return true;
+}
+
+void set_cloexec(int fd) {
+    if (fd < 0) {
+        return;
+    }
+    const int flags = fcntl(fd, F_GETFD);
+    if (flags >= 0) {
+        (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+}
+
+bool valid_display_name(const char *name) {
+    if (name == nullptr || name[0] == '\0' || strlen(name) >= 64) {
+        return false;
+    }
+    if (strchr(name, '/') != nullptr || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return false;
+    }
+    return true;
+}
+
+void notify_supervisor_ready(int &ready_fd, const char *x11_display) {
+    if (ready_fd < 0) {
+        return;
+    }
+    char buf[128];
+    int len = 0;
+    if (x11_display != nullptr && x11_display[0] != '\0') {
+        len = snprintf(buf, sizeof(buf), "READY %s\n", x11_display);
+    } else {
+        len = snprintf(buf, sizeof(buf), "READY\n");
+    }
+    if (len > 0 && static_cast<size_t>(len) < sizeof(buf)) {
+        size_t written = 0;
+        while (written < static_cast<size_t>(len)) {
+            const ssize_t n = write(ready_fd, buf + written, static_cast<size_t>(len) - written);
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            if (n <= 0) {
+                break;
+            }
+            written += static_cast<size_t>(n);
+        }
+    }
+    close(ready_fd);
+    ready_fd = -1;
+}
+
+void print_usage(const char *argv0) {
+    printf("Usage: %s [--supervise] [-s startup command]\n", argv0);
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
+    char *startup_cmd = nullptr;
+    bool supervise = false;
+    int socket_fd = -1;
+    int lock_state_fd = -1;
+    int ready_fd = -1;
+    const char *display_name = nullptr;
+    bool any_handoff = false;
+
+    enum {
+        OPT_SUPERVISE = 1000,
+        OPT_SOCKET_FD,
+        OPT_DISPLAY_NAME,
+        OPT_LOCK_STATE_FD,
+        OPT_READY_FD,
+    };
+    static const option long_opts[] = {
+        {"supervise", no_argument, nullptr, OPT_SUPERVISE},
+        {"socket-fd", required_argument, nullptr, OPT_SOCKET_FD},
+        {"display-name", required_argument, nullptr, OPT_DISPLAY_NAME},
+        {"lock-state-fd", required_argument, nullptr, OPT_LOCK_STATE_FD},
+        {"ready-fd", required_argument, nullptr, OPT_READY_FD},
+        {"help", no_argument, nullptr, 'h'},
+        {nullptr, 0, nullptr, 0},
+    };
+
+    int c;
+    while ((c = getopt_long(argc, argv, "s:h", long_opts, nullptr)) != -1) {
+        switch (c) {
+        case 's':
+            startup_cmd = optarg;
+            break;
+        case OPT_SUPERVISE:
+            supervise = true;
+            break;
+        case OPT_SOCKET_FD:
+            any_handoff = true;
+            if (!parse_handoff_fd(optarg, &socket_fd)) {
+                fprintf(stderr, "biome: invalid --socket-fd\n");
+                return kBiomeExitFatal;
+            }
+            break;
+        case OPT_DISPLAY_NAME:
+            any_handoff = true;
+            display_name = optarg;
+            break;
+        case OPT_LOCK_STATE_FD:
+            any_handoff = true;
+            if (!parse_handoff_fd(optarg, &lock_state_fd)) {
+                fprintf(stderr, "biome: invalid --lock-state-fd\n");
+                return kBiomeExitFatal;
+            }
+            break;
+        case OPT_READY_FD:
+            any_handoff = true;
+            if (!parse_handoff_fd(optarg, &ready_fd)) {
+                fprintf(stderr, "biome: invalid --ready-fd\n");
+                return kBiomeExitFatal;
+            }
+            break;
+        case 'h':
+            print_usage(argv[0]);
+            return 0;
+        default:
+            print_usage(argv[0]);
+            return 0;
+        }
+    }
+    if (optind < argc) {
+        print_usage(argv[0]);
+        return 0;
+    }
+
+    // Enter the wlroots-free / Qt-free supervisor before initializing anything else.
+    if (supervise) {
+        if (any_handoff) {
+            fprintf(stderr, "biome: --supervise cannot be combined with handoff options\n");
+            return 1;
+        }
+        return supervisor_run(argv[0], startup_cmd);
+    }
+
+    const bool supervised_child = any_handoff;
+    const int fatal_exit = supervised_child ? kBiomeExitFatal : 1;
+
+    // Immediately clamp handoff fds FD_CLOEXEC so nothing spawned by Biome inherits them.
+    set_cloexec(socket_fd);
+    set_cloexec(lock_state_fd);
+    set_cloexec(ready_fd);
+
+    auto close_handoff_fds = [&]() {
+        if (socket_fd >= 0) {
+            close(socket_fd);
+            socket_fd = -1;
+        }
+        if (lock_state_fd >= 0) {
+            close(lock_state_fd);
+            lock_state_fd = -1;
+        }
+        if (ready_fd >= 0) {
+            close(ready_fd);
+            ready_fd = -1;
+        }
+    };
+
+    LockStatePage lock_state;
+    if (supervised_child) {
+        if (socket_fd < 0 || !valid_display_name(display_name) || startup_cmd != nullptr) {
+            fprintf(stderr, "biome: invalid supervisor handoff arguments\n");
+            close_handoff_fds();
+            return kBiomeExitFatal;
+        }
+        if (lock_state_fd >= 0) {
+            const int fd = lock_state_fd;
+            lock_state_fd = -1; // lock_state_open_and_close() closes fd unconditionally
+            if (!lock_state_open_and_close(fd, &lock_state)) {
+                fprintf(stderr, "biome: lock-state memfd verification failed\n");
+                close_handoff_fds();
+                return kBiomeExitFatal;
+            }
+        }
+    } else {
+        // Direct/nested runs must not leave Qt apps looping on reconnect after a clean exit.
+        unsetenv("QT_WAYLAND_RECONNECT");
+    }
+
 #ifdef BIOME_DEV_BUILD
     biome_log_init(WLR_DEBUG);
 #else
@@ -148,23 +342,6 @@ int main(int argc, char *argv[]) {
     const char *debug_env = getenv("BIOME_DEBUG");
     biome_log_init(debug_env && strcmp(debug_env, "1") == 0 ? WLR_DEBUG : WLR_INFO);
 #endif
-    char *startup_cmd = nullptr;
-
-    int c;
-    while ((c = getopt(argc, argv, "s:h")) != -1) {
-        switch (c) {
-        case 's':
-            startup_cmd = optarg;
-            break;
-        default:
-            printf("Usage: %s [-s startup command]\n", argv[0]);
-            return 0;
-        }
-    }
-    if (optind < argc) {
-        printf("Usage: %s [-s startup command]\n", argv[0]);
-        return 0;
-    }
 
     // Offscreen QApplication for the decoration/ Qt renderer - no real
     // display needed, and Biome never calls exec(): QPainter/QImage
@@ -183,6 +360,15 @@ int main(int argc, char *argv[]) {
     QApplication qt_app(qt_argc, qt_argv);
 
     BiomeServer server;
+    server.lock.state = lock_state;
+    lock_state = LockStatePage{};
+
+    auto fail_early = [&]() -> int {
+        lock_state_unmap(&server.lock.state);
+        close_handoff_fds();
+        return fatal_exit;
+    };
+
     server.display = wl_display_create();
     security_init(&server);
     // Bridges Qt's GLib-backed dispatcher into wl_event_loop so Qt/QtDBus
@@ -194,19 +380,19 @@ int main(int argc, char *argv[]) {
     server.backend = wlr_backend_autocreate(wl_display_get_event_loop(server.display), &server.session);
     if (server.backend == nullptr) {
         wlr_log(WLR_ERROR, "failed to create wlr_backend");
-        return 1;
+        return fail_early();
     }
 
     // Pixman, GLES2, or Vulkan, per WLR_RENDERER or autodetection.
     server.renderer = wlr_renderer_autocreate(server.backend);
     if (server.renderer == nullptr) {
         wlr_log(WLR_ERROR, "failed to create wlr_renderer");
-        return 1;
+        return fail_early();
     }
 
     if (!wlr_renderer_init_wl_shm(server.renderer, server.display)) {
         wlr_log(WLR_ERROR, "failed to create wl_shm");
-        return 1;
+        return fail_early();
     }
     int renderer_drm_fd = wlr_renderer_get_drm_fd(server.renderer);
     // Same check wlr_renderer_init_wl_display uses; created here instead so
@@ -217,7 +403,7 @@ int main(int argc, char *argv[]) {
             wlr_linux_dmabuf_v1_create_with_renderer(server.display, 4, server.renderer);
         if (server.linux_dmabuf == nullptr) {
             wlr_log(WLR_ERROR, "failed to create linux-dmabuf-v1");
-            return 1;
+            return fail_early();
         }
     }
     // wlr_scene and wlr_cursor wire acquire/release timelines automatically;
@@ -233,7 +419,7 @@ int main(int argc, char *argv[]) {
     server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
     if (server.allocator == nullptr) {
         wlr_log(WLR_ERROR, "failed to create wlr_allocator");
-        return 1;
+        return fail_early();
     }
 
     // compositor: lets clients allocate surfaces. subcompositor: assigns the
@@ -272,7 +458,7 @@ int main(int argc, char *argv[]) {
     if (wlr_color_representation_manager_v1_create_with_renderer(
             server.display, 1, server.renderer) == nullptr) {
         wlr_log(WLR_ERROR, "failed to create color-representation-v1");
-        return 1;
+        return fail_early();
     }
     // wlr_scene emits output_sample per surface, driving presentation feedback automatically.
     wlr_presentation_create(server.display, server.backend, 2);
@@ -303,15 +489,34 @@ int main(int argc, char *argv[]) {
     cursor_theme_watcher_init(&server);
     theme_watcher_init(&server);
 
-    const char *socket = wl_display_add_socket_auto(server.display);
-    if (!socket) {
-        teardown(server);
-        return 1;
+    // Fail closed before outputs start or clients connect if the previous run crashed locked.
+    if (lock_state_read(&server.lock.state)) {
+        wlr_log(WLR_INFO, "Session lock pre-engaged from supervisor lock-state");
+        session_lock_restore_locked(&server);
+    }
+
+    const char *socket = nullptr;
+    if (supervised_child) {
+        if (wl_display_add_socket_fd(server.display, socket_fd) != 0) {
+            wlr_log(WLR_ERROR, "wl_display_add_socket_fd failed");
+            close_handoff_fds();
+            teardown(server);
+            return kBiomeExitFatal;
+        }
+        socket_fd = -1; // owned by server.display now
+        socket = display_name;
+    } else {
+        socket = wl_display_add_socket_auto(server.display);
+        if (!socket) {
+            teardown(server);
+            return 1;
+        }
     }
 
     if (!wlr_backend_start(server.backend)) {
+        close_handoff_fds();
         teardown(server);
-        return 1;
+        return fatal_exit;
     }
 
     setenv("WAYLAND_DISPLAY", socket, true);
@@ -349,6 +554,8 @@ int main(int argc, char *argv[]) {
         wlr_log_errno(WLR_ERROR, "pipe2 failed; SIGTERM won't run teardown");
     }
     set_realtime_priority();
+    notify_supervisor_ready(ready_fd,
+                            server.xwayland.wlr != nullptr ? server.xwayland.wlr->display_name : nullptr);
     wlr_log(WLR_INFO, "Running Biome on WAYLAND_DISPLAY=%s", socket);
     wl_display_run(server.display);
 

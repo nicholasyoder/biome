@@ -8,6 +8,7 @@
 
 #include "core/output_config.h"
 #include "core/fade_config.h"
+#include "core/lock_state.h"
 #include "core/touchpad_config.h"
 #include "wlroots.hpp"
 
@@ -284,6 +285,8 @@ struct BiomeSessionLock {
     // session stays locked then, see BiomeServer::session_locked).
     wlr_session_lock_v1 *active = nullptr;
     bool locked_sent = false; // wlr_session_lock_v1::locked_sent is private in 0.20
+    bool abandoned = false;   // lock client died without unlock; tints rects red
+    LockStatePage state;
     wl_listener new_surface = {};
     wl_listener unlock = {};
     wl_listener destroy = {};

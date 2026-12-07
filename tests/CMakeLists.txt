@@ -88,6 +88,14 @@ target_include_directories(log_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(log_test PRIVATE PkgConfig::WLROOTS)
 add_test(NAME log COMMAND log_test)
 
+add_executable(supervisor_test
+    supervisor_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/lock_state.cpp
+    ${CMAKE_SOURCE_DIR}/core/supervisor.cpp
+)
+target_include_directories(supervisor_test PRIVATE ${CMAKE_SOURCE_DIR})
+add_test(NAME supervisor COMMAND supervisor_test)
+
 add_subdirectory(fuzz)
 
 # Headless integration scenarios (tests/integration/run.sh).
@@ -139,7 +147,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts supervise-recovery supervise-lock-recovery supervise-limits-and-orphans)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})

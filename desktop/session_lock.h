@@ -15,6 +15,10 @@ inline constexpr float kSessionLockAbandonedColor[4] = {1.f, 0.f, 0.f, 1.f};
 void session_lock_init(BiomeServer *server);
 void session_lock_finish(BiomeServer *server);
 
+// Pre-engages the black lock cover before wlr_backend_start() when restarting
+// after a crash while locked (lock.active remains null so a locker can claim it).
+void session_lock_restore_locked(BiomeServer *server);
+
 // While locked, moves keyboard focus to a mapped lock surface unless one has it,
 // or clears it if there is none. No-op when unlocked.
 void session_lock_refocus(BiomeServer *server);

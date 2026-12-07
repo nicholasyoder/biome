@@ -3,6 +3,7 @@
 biome \- fixed-policy Wayland compositor for Forest
 .SH SYNOPSIS
 .B biome
+.RB [ \-\-supervise ]
 .RB [ \-s
 .IR "startup command" ]
 .br
@@ -16,11 +17,24 @@ in code. It owns the seat and DRM output and is normally the top-level
 process of a session.
 .SH OPTIONS
 .TP
+.B \-\-supervise
+Run a lightweight socket-holding supervisor (\fBbiome-supervise\fR) that keeps
+the Wayland listening socket open and restarts Biome on crashes while keeping
+the \fB\-s\fR session process alive, exporting \fBQT_WAYLAND_RECONNECT=1\fR,
+preserving session lock state fail-closed across restarts, writing an atomic
+\fI$XDG_RUNTIME_DIR/biome-crash-incident\fR marker before restarting, and
+ending the session if Biome crashes 3 times within 60 seconds.
+.TP
 .BI \-s " command"
 Fork and exec
 .I command
 as a child process once Biome's Wayland socket is live, inheriting
 .BR WAYLAND_DISPLAY .
+Under
+.BR \-\-supervise ,
+.I command
+runs once as a sibling process of the compositor and is not re-launched on
+compositor restarts.
 Used to start a session's own process (see
 .BR forest-session (1)).
 Biome exits when

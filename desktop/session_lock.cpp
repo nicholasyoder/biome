@@ -110,7 +110,9 @@ static void handle_lock_new_surface(wl_listener *listener, void *data) {
 static void handle_lock_unlock(wl_listener *listener, void *data) {
     (void)data;
     BiomeServer *server = biome_server_from(listener, BiomeSessionLock, unlock);
+    lock_state_write(&server->lock.state, false);
     server->session_locked = false;
+    server->lock.abandoned = false;
     wlr_scene_node_set_enabled(&server->layers.session_lock->node, false);
 
     // No toplevel visibility sweep needed here: a toplevel's enabled bit is
@@ -143,6 +145,7 @@ static void handle_lock_destroy(wl_listener *listener, void *data) {
         // comment) - tint every output's blank rect red so a permanently-
         // stuck-locked screen reads as visually distinct from a normal
         // in-progress lock, matching sway's own convention for this case.
+        server->lock.abandoned = true;
         BiomeOutput *output;
         wl_list_for_each(output, &server->outputs, link) {
             if (output->lock_rect != nullptr) {
@@ -165,6 +168,7 @@ static void handle_new_session_lock(wl_listener *listener, void *data) {
 
     server->lock.active = lock;
     server->lock.locked_sent = false;
+    server->lock.abandoned = false;
     server->lock.new_surface.notify = handle_lock_new_surface;
     wl_signal_add(&lock->events.new_surface, &server->lock.new_surface);
     server->lock.unlock.notify = handle_lock_unlock;
@@ -172,6 +176,7 @@ static void handle_new_session_lock(wl_listener *listener, void *data) {
     server->lock.destroy.notify = handle_lock_destroy;
     wl_signal_add(&lock->events.destroy, &server->lock.destroy);
 
+    lock_state_write(&server->lock.state, true);
     server->session_locked = true;
     foreign_toplevel_set_capture_blank(server, true);
     window_menu_close(server);
@@ -230,6 +235,15 @@ void session_lock_maybe_send_locked(BiomeServer *server) {
     wlr_session_lock_v1_send_locked(server->lock.active);
 }
 
+void session_lock_restore_locked(BiomeServer *server) {
+    server->session_locked = true;
+    server->lock.active = nullptr;
+    server->lock.locked_sent = false;
+    server->lock.abandoned = false;
+    wlr_scene_node_set_enabled(&server->layers.session_lock->node, true);
+    foreign_toplevel_set_capture_blank(server, true);
+}
+
 void session_lock_init(BiomeServer *server) {
     server->lock.server = server;
     // server->layers.session_lock already exists (core/layers.cpp, called
@@ -242,4 +256,5 @@ void session_lock_init(BiomeServer *server) {
 
 void session_lock_finish(BiomeServer *server) {
     wl_list_remove(&server->lock.new_lock.link);
+    lock_state_unmap(&server->lock.state);
 }
