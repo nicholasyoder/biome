@@ -555,8 +555,7 @@ static void server_new_output(wl_listener *listener, void *data) {
     wlr_output_effective_resolution(wlr_output, &lock_width, &lock_height);
     output->lock_rect =
         wlr_scene_rect_create(output->lock_tree, lock_width, lock_height,
-            server->session_locked && server->lock.active == nullptr ? kSessionLockAbandonedColor
-                                                                    : kSessionLockColor);
+            server->lock.abandoned ? kSessionLockAbandonedColor : kSessionLockColor);
 
     // A disabled output stays out of output_layout entirely: it has a
     // current_mode, so layout membership would give it real hit-testable space

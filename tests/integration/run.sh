@@ -794,6 +794,241 @@ global-shortcuts)
 
     stop_biome
     ;;
+supervise-recovery)
+    # Direct (unsupervised) runs must explicitly unset QT_WAYLAND_RECONNECT.
+    QT_WAYLAND_RECONNECT=1 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman \
+        WLR_LIBINPUT_NO_DEVICES=1 "$BIOME" -s "printf 'reconnect=%s\n' \"\$QT_WAYLAND_RECONNECT\" > '$RT/direct-env'; exit 0" \
+        > "$RT/biome-direct.log" 2>&1 || fail "direct biome run failed"
+    grep -qx "reconnect=" "$RT/direct-env" || fail "direct biome did not unset QT_WAYLAND_RECONNECT"
+
+    # Supervised run: sibling -s launches once, survives compositor crashes,
+    # socket stays open on the same WAYLAND_DISPLAY, and crash marker coalesces.
+    mkfifo "$RT/session.ctl"
+    cat > "$RT/session.sh" <<EOF
+#!/bin/sh
+echo "started" >> "$RT/session.log"
+printf 'pid=%s display=%s reconnect=%s\n' "\$\$" "\$WAYLAND_DISPLAY" "\$QT_WAYLAND_RECONNECT" > "$RT/session.info"
+read code < "$RT/session.ctl"
+exit "\${code:-0}"
+EOF
+    chmod +x "$RT/session.sh"
+
+    start_biome 1 --supervise -s "$RT/session.sh"
+    wait_for "$RT/session.info" "^pid=" || fail "sibling -s command did not start"
+
+    [ "$(cat "/proc/$BIOME_PID/comm")" = "biome-supervise" ] || fail "supervisor comm was not biome-supervise"
+    grep -q "display=$WAYLAND_DISPLAY reconnect=1" "$RT/session.info" ||
+        fail "session env missing WAYLAND_DISPLAY or QT_WAYLAND_RECONNECT=1"
+    SESS_PID=$(sed -n 's/^pid=\([0-9]*\).*/\1/p' "$RT/session.info")
+
+    find_child_biome() {
+        local p
+        for p in /proc/[0-9]*; do
+            local pid=${p#/proc/}
+            [ -r "$p/comm" ] && [ -r "$p/stat" ] || continue
+            [ "$(cat "$p/comm" 2>/dev/null)" = "biome" ] || continue
+            local ppid=$(awk -F')' '{print $NF}' "$p/stat" 2>/dev/null | awk '{print $2}')
+            if [ "$ppid" = "$BIOME_PID" ]; then
+                echo "$pid"
+                return 0
+            fi
+        done
+        return 1
+    }
+
+    CHILD1=$(find_child_biome) || fail "could not find biome compositor child"
+    [ "$CHILD1" != "$BIOME_PID" ] || fail "child pid matched supervisor"
+
+    client win1 win a
+    wait_for "$RT/client-win1.log" "^ready$" || fail "initial window did not map"
+
+    # Crash #1 (SIGSEGV): Biome restarts on same socket while -s stays alive.
+    kill -SEGV "$CHILD1"
+    deadline=$(( $(date +%s%N) / 1000000 + 8000 ))
+    while [ "$(grep -c "Running Biome on WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$RT/biome.log")" -lt 2 ]; do
+        [ "$(( $(date +%s%N) / 1000000 ))" -ge "$deadline" ] && fail "biome did not restart after SIGSEGV"
+        sleep 0.05
+    done
+    CHILD2=$(find_child_biome) || fail "no biome child after restart 1"
+    [ "$CHILD2" != "$CHILD1" ] || fail "biome pid did not change after restart 1"
+    kill -0 "$SESS_PID" 2>/dev/null || fail "sibling -s died when biome crashed"
+    [ "$(grep -cx "started" "$RT/session.log")" -eq 1 ] || fail "sibling -s was relaunched on crash"
+
+    MARKER="$RT/biome-crash-incident"
+    [ -f "$MARKER" ] || fail "crash incident marker missing"
+    [ "$(stat -c %a "$MARKER")" = "600" ] || fail "crash incident marker mode was not 600"
+    grep -qx "signal=11" "$MARKER" || fail "marker missing signal=11"
+    grep -qx "exit_status=-1" "$MARKER" || fail "marker missing exit_status=-1"
+    grep -qx "count=1" "$MARKER" || fail "marker missing count=1"
+
+    client win2 win b
+    wait_for "$RT/client-win2.log" "^ready$" || fail "client could not connect after restart 1"
+
+    # Crash #2 (SIGABRT) before claiming marker: count coalesces to 2.
+    kill -ABRT "$CHILD2"
+    deadline=$(( $(date +%s%N) / 1000000 + 8000 ))
+    while [ "$(grep -c "Running Biome on WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$RT/biome.log")" -lt 3 ]; do
+        [ "$(( $(date +%s%N) / 1000000 ))" -ge "$deadline" ] && fail "biome did not restart after SIGABRT"
+        sleep 0.05
+    done
+    grep -qx "signal=6" "$MARKER" || fail "coalesced marker missing signal=6"
+    grep -qx "count=2" "$MARKER" || fail "coalesced marker missing count=2"
+    mv "$MARKER" "$RT/biome-crash-incident.claimed" || fail "atomic rename claim failed"
+
+    # Normal logout (-s exits 9): supervisor terminates Biome cleanly and exits 9.
+    printf '9\n' > "$RT/session.ctl"
+    for i in $(seq 100); do kill -0 "$BIOME_PID" 2>/dev/null || break; sleep 0.1; done
+    wait "$BIOME_PID"
+    status=$?
+    BIOME_PID=
+    [ "$status" = 9 ] || fail "supervisor exited with $status, expected 9"
+    [ ! -e "$RT/$WAYLAND_DISPLAY" ] || fail "Wayland socket was not unlinked on exit"
+    [ ! -e "$RT/$WAYLAND_DISPLAY.lock" ] || fail "Wayland lockfile was not unlinked on exit"
+    ;;
+supervise-lock-recovery)
+    # Crashing while locked must restart pre-locked (black cover, no focus/capture
+    # leaks) until a lock client takes over and unlocks; crashing after unlock
+    # must restart unlocked.
+    start_biome 1 --supervise
+
+    find_child_biome() {
+        local p
+        for p in /proc/[0-9]*; do
+            local pid=${p#/proc/}
+            [ -r "$p/comm" ] && [ -r "$p/stat" ] || continue
+            [ "$(cat "$p/comm" 2>/dev/null)" = "biome" ] || continue
+            local ppid=$(awk -F')' '{print $NF}' "$p/stat" 2>/dev/null | awk '{print $2}')
+            if [ "$ppid" = "$BIOME_PID" ]; then
+                echo "$pid"
+                return 0
+            fi
+        done
+        return 1
+    }
+
+    client win1 win a
+    wait_for "$RT/client-win1.log" "^enter window$" || fail "win1 not focused"
+    client lock1 lock
+    wait_for "$RT/client-lock1.log" "^locked$" || fail "lock1 not locked"
+
+    CHILD1=$(find_child_biome) || fail "could not find biome child 1"
+    kill -9 "$CHILD1"
+    deadline=$(( $(date +%s%N) / 1000000 + 8000 ))
+    while [ "$(grep -c "Running Biome on WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$RT/biome.log")" -lt 2 ]; do
+        [ "$(( $(date +%s%N) / 1000000 ))" -ge "$deadline" ] && fail "biome did not restart after SIGKILL while locked"
+        sleep 0.05
+    done
+    grep -q "Session lock pre-engaged from supervisor lock-state" "$RT/biome.log" ||
+        fail "restarted biome did not pre-engage session lock"
+
+    # Normal window + capture connected while pre-locked must get neither focus nor capture.
+    client win2 win b
+    wait_for "$RT/client-win2.log" "^ready$" || fail "win2 did not map"
+    mkfifo "$RT/cap.in"
+    exec 3<>"$RT/cap.in"
+    "$CLIENT" capture < "$RT/cap.in" > "$RT/client-cap.log" 2>&1 &
+    CLIENT_PIDS+=($!)
+    wait_for "$RT/client-cap.log" "^toplevel-ready$" || fail "capture did not see win2"
+    printf 'start prelocked\n' >&3
+    wait_for "$RT/client-cap.log" "^capture prelocked stopped$" || fail "capture was not blocked while pre-locked"
+    touch "$RT/key-30"
+    sleep 0.2
+    grep -q "^enter window$" "$RT/client-win2.log" && fail "win2 got keyboard focus while pre-locked"
+    grep -q "^key 30$" "$RT/client-win2.log" && fail "win2 received key while pre-locked"
+
+    # Replacement locker claims the pre-engaged lock and unlocks normally.
+    client lock2 lock
+    LOCK2_PID=${CLIENT_PIDS[-1]}
+    wait_for "$RT/client-lock2.log" "^locked$" || fail "replacement locker could not claim pre-engaged lock"
+    kill -USR1 "$LOCK2_PID"
+    wait_for "$RT/client-lock2.log" "^unlocked$" || fail "replacement locker did not unlock"
+    wait_for "$RT/client-win2.log" "^enter window$" || fail "win2 did not gain focus after unlock"
+    printf 'quit\n' >&3
+    exec 3>&-
+
+    # Crashing AFTER unlock must restart unlocked (memfd cleared to 0).
+    CHILD2=$(find_child_biome) || fail "could not find biome child 2"
+    kill -SEGV "$CHILD2"
+    deadline=$(( $(date +%s%N) / 1000000 + 8000 ))
+    while [ "$(grep -c "Running Biome on WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$RT/biome.log")" -lt 3 ]; do
+        [ "$(( $(date +%s%N) / 1000000 ))" -ge "$deadline" ] && fail "biome did not restart after unlocked crash"
+        sleep 0.05
+    done
+    [ "$(grep -c "Session lock pre-engaged from supervisor lock-state" "$RT/biome.log")" -eq 1 ] ||
+        fail "biome pre-engaged lock after an unlocked crash"
+    client win3 win c
+    wait_for "$RT/client-win3.log" "^enter window$" || fail "win3 did not get focus after unlocked restart"
+
+    stop_biome
+    ;;
+supervise-limits-and-orphans)
+    # 1. Non-restartable fatal exit (bad backend / bad lock-state fd) ends immediately.
+    WLR_BACKENDS=nonexistent \
+        WLR_LIBINPUT_NO_DEVICES=1 "$BIOME" --supervise > "$RT/fatal.log" 2>&1
+    fatal_status=$?
+    [ "$fatal_status" = 78 ] || fail "expected fatal exit 78 for bad backend, got $fatal_status"
+    grep -q "non-restartable fatal status 78" "$RT/fatal.log" || fail "supervisor did not log non-restartable fatal exit"
+
+    "$BIOME" --socket-fd=99 --display-name=wayland-0 --lock-state-fd=98 > "$RT/badfd.log" 2>&1
+    badfd_status=$?
+    [ "$badfd_status" = 78 ] || fail "expected fatal exit 78 for bad lock-state fd, got $badfd_status"
+
+    # 2. 3 crashes in 60 s triggers crash-loop cap and reaps orphans (SIGTERM + SIGKILL).
+    cat > "$RT/orphan_session.sh" <<EOF
+#!/bin/sh
+sleep 300 &
+P1=\$!
+sh -c 'trap "" TERM; sleep 300' &
+P2=\$!
+printf '%s %s\n' "\$P1" "\$P2" > "$RT/orphans.pids"
+exec sleep 300
+EOF
+    chmod +x "$RT/orphan_session.sh"
+
+    start_biome 1 --supervise -s "$RT/orphan_session.sh"
+    wait_for "$RT/orphans.pids" "^[0-9]+ [0-9]+$" || fail "orphan grandchildren did not start"
+    read -r ORPHAN1 ORPHAN2 < "$RT/orphans.pids"
+    kill -0 "$ORPHAN1" 2>/dev/null || fail "orphan1 not running"
+    kill -0 "$ORPHAN2" 2>/dev/null || fail "orphan2 not running"
+
+    find_child_biome() {
+        local p
+        for p in /proc/[0-9]*; do
+            local pid=${p#/proc/}
+            [ -r "$p/comm" ] && [ -r "$p/stat" ] || continue
+            [ "$(cat "$p/comm" 2>/dev/null)" = "biome" ] || continue
+            local ppid=$(awk -F')' '{print $NF}' "$p/stat" 2>/dev/null | awk '{print $2}')
+            if [ "$ppid" = "$BIOME_PID" ]; then
+                echo "$pid"
+                return 0
+            fi
+        done
+        return 1
+    }
+
+    for n in 1 2 3; do
+        CHILD=$(find_child_biome) || fail "could not find biome child for crash $n"
+        kill -9 "$CHILD"
+        if [ "$n" -lt 3 ]; then
+            deadline=$(( $(date +%s%N) / 1000000 + 8000 ))
+            while [ "$(grep -c "Running Biome on WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$RT/biome.log")" -lt $((n + 1)) ]; do
+                [ "$(( $(date +%s%N) / 1000000 ))" -ge "$deadline" ] && fail "biome did not restart after crash $n"
+                sleep 0.05
+            done
+        fi
+    done
+
+    for i in $(seq 120); do kill -0 "$BIOME_PID" 2>/dev/null || break; sleep 0.1; done
+    wait "$BIOME_PID"
+    loop_status=$?
+    BIOME_PID=
+    [ "$loop_status" = 1 ] || fail "expected exit 1 on crash-loop cap, got $loop_status"
+    grep -q "Crash-loop limit reached" "$RT/biome.log" || fail "crash-loop limit message missing"
+    kill -0 "$ORPHAN1" 2>/dev/null && fail "normal orphan $ORPHAN1 survived session end"
+    kill -0 "$ORPHAN2" 2>/dev/null && fail "stubborn SIGTERM-ignoring orphan $ORPHAN2 survived session end"
+    [ ! -e "$RT/$WAYLAND_DISPLAY" ] || fail "socket left behind after crash-loop exit"
+    [ ! -e "$RT/$WAYLAND_DISPLAY.lock" ] || fail "lockfile left behind after crash-loop exit"
+    ;;
 *)
     echo "unknown scenario $SCENARIO"
     exit 2
