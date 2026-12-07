@@ -80,6 +80,7 @@ struct BiomeScanoutFade {
     int buffer_height = 0;
 
     ScanoutFadePhase phase = ScanoutFadePhase::In;
+    bool fade_in_done = false;
     timespec fade_start = {}; // zero during fade-in until the output's fade warmup ends
     float fade_from = 0.0f; // continuity value - same role as BiomeFadingOutSurface::fade_from
 };
@@ -94,15 +95,19 @@ static bool fade_started(const timespec &start) {
 }
 
 // 0 for a fade still waiting out BiomeOutput::fade_warmup_ticks.
-static float elapsed_fraction(const timespec &start, int duration_ms) {
+static float elapsed_fraction_at(const timespec &start, const timespec &at, int duration_ms) {
     if (!fade_started(start)) {
         return 0.0f;
     }
+    double elapsed_ms = (at.tv_sec - start.tv_sec) * 1000.0
+        + (at.tv_nsec - start.tv_nsec) / 1e6;
+    return std::clamp(static_cast<float>(elapsed_ms / duration_ms), 0.0f, 1.0f);
+}
+
+static float elapsed_fraction(const timespec &start, int duration_ms) {
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    double elapsed_ms = (now.tv_sec - start.tv_sec) * 1000.0
-        + (now.tv_nsec - start.tv_nsec) / 1e6;
-    return std::clamp(static_cast<float>(elapsed_ms / duration_ms), 0.0f, 1.0f);
+    return elapsed_fraction_at(start, now, duration_ms);
 }
 
 // Defined in layer_shell_fade.cpp; called from layer_shell.cpp's map/unmap

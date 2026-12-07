@@ -25,6 +25,10 @@ add_executable(biome
     layers.cpp
     output.h
     output.cpp
+    frame_clock.h
+    frame_clock.cpp
+    commit_fence.h
+    commit_fence.cpp
     output_arrange.h
     output_arrange.cpp
     output_management.h

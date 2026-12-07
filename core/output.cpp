@@ -19,7 +19,9 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <sys/timerfd.h>
 #include <tuple>
+#include <unistd.h>
 #include <vector>
 
 static void server_new_output(wl_listener *listener, void *data);
@@ -203,8 +205,59 @@ void output_manager_finish(BiomeServer *server) {
 namespace {
 uint64_t g_frame_fires_since_log = 0;
 uint64_t g_frame_renders_since_log = 0;
+uint64_t g_frame_late_latched_since_log = 0;
 timespec g_frame_last_log{};
+
+int64_t monotonic_now_ns() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return timespec_to_ns(ts);
+}
 } // namespace
+
+static void output_finish_scene_timer(BiomeOutput *output) {
+    wlr_scene_timer_finish(&output->scene_timer);
+    output->scene_timer = {};
+    output->scene_timer_valid = false;
+}
+
+static void output_disarm_frame_timer(BiomeOutput *output) {
+    if (output->frame_timer_armed && output->frame_timer_fd >= 0) {
+        itimerspec zero = {};
+        timerfd_settime(output->frame_timer_fd, 0, &zero, nullptr);
+    }
+    output->frame_timer_armed = false;
+}
+
+static bool output_arm_frame_timer(BiomeOutput *output, const FramePlan &plan) {
+    if (output->frame_timer_fd < 0 || output->frame_timer_source == nullptr) {
+        return false;
+    }
+    itimerspec its = {};
+    its.it_value = ns_to_timespec(plan.wake_time_ns);
+    if (timerfd_settime(output->frame_timer_fd, TFD_TIMER_ABSTIME, &its, nullptr) != 0) {
+        wlr_log_errno(WLR_ERROR, "output %s: timerfd_settime failed", output->wlr->name);
+        return false;
+    }
+    output->frame_timer_armed = true;
+    output->planned_commit_deadline_ns = plan.commit_deadline_ns;
+    output->planned_present_ns = plan.predicted_present_ns;
+    return true;
+}
+
+void output_reset_frame_pacing(BiomeOutput *output) {
+    output_disarm_frame_timer(output);
+    output_finish_scene_timer(output);
+    frame_clock_reset(&output->frame_clock, refresh_ns_from_mhz(output->wlr->refresh));
+}
+
+void output_reset_all_render_timers(BiomeServer *server) {
+    BiomeOutput *output;
+    wl_list_for_each(output, &server->outputs, link) {
+        output_disarm_frame_timer(output);
+        output_finish_scene_timer(output);
+    }
+}
 
 // True if a visible fullscreen window on this output asked for async presentation.
 static bool output_wants_tearing(BiomeOutput *output) {
@@ -223,74 +276,191 @@ static bool output_wants_tearing(BiomeOutput *output) {
     return false;
 }
 
-// Commits the scene; tears (async flip) when wanted, falling back to vsync if the backend rejects it.
-static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_output) {
-    if (!output_wants_tearing(output)) {
-        return wlr_scene_output_commit(scene_output, nullptr);
+// Builds and commits the scene only when wlr_scene_output_needs_frame() is true,
+// avoiding bufferless DRM commits that stall mixed-refresh multi-monitor setups.
+static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_output,
+                                bool want_tearing, bool *tearing_used) {
+    *tearing_used = false;
+    if (!wlr_scene_output_needs_frame(scene_output)) {
+        return false;
     }
     wlr_output_state state;
     wlr_output_state_init(&state);
-    bool rendered = wlr_scene_output_build_state(scene_output, &state, nullptr);
-    if (rendered) {
-        state.tearing_page_flip = true;
-        if (!wlr_output_test_state(output->wlr, &state)) {
-            state.tearing_page_flip = false;
+    wlr_scene_output_state_options options = {};
+    options.timer = &output->scene_timer;
+    output->scene_timer_valid = false;
+    bool committed = wlr_scene_output_build_state(scene_output, &state, &options);
+    if (committed) {
+        if (want_tearing) {
+            state.tearing_page_flip = true;
+            if (!wlr_output_test_state(output->wlr, &state)) {
+                state.tearing_page_flip = false;
+            }
         }
-        rendered = wlr_output_commit_state(output->wlr, &state);
+        *tearing_used = state.tearing_page_flip;
+        committed = wlr_output_commit_state(output->wlr, &state);
+        output->scene_timer_valid = committed;
+    }
+    if (!committed) {
+        output_finish_scene_timer(output);
     }
     wlr_output_state_finish(&state);
-    return rendered;
+    return committed;
 }
 
-// Called whenever this output has a frame scheduled and ready (not
-// unconditionally at the refresh rate - see the damage-driven note below).
-static void output_frame(wl_listener *listener, void *data) {
-    (void)data;
-    BiomeOutput *output = wl_container_of(listener, output, frame);
+static void output_commit_frame(BiomeOutput *output, bool used_late_latch,
+                                int64_t commit_deadline_ns, int64_t predicted_present_ns) {
     BiomeServer *server = output->server;
-    wlr_scene *scene = server->scene;
+    wlr_scene_output *scene_output = wlr_scene_get_scene_output(server->scene, output->wlr);
+    if (scene_output == nullptr || output->disabled || output->powered_off || !output->wlr->enabled) {
+        return;
+    }
 
-    bool still_fading = update_layer_surface_fades(output);
+    const int64_t commit_start_ns = monotonic_now_ns();
+    // Collect any deferred scene timer (backends without HW_COMPLETION, e.g.
+    // headless, fire events.present before the GPU finishes the render pass).
+    if (output->scene_timer_valid) {
+        const int64_t deferred_ns = wlr_scene_timer_get_duration_ns(&output->scene_timer);
+        if (deferred_ns >= 0) {
+            frame_clock_record_cost(&output->frame_clock, commit_start_ns, deferred_ns);
+        }
+        output_finish_scene_timer(output);
+    }
+
+    const timespec sample_ts = ns_to_timespec(
+        predicted_present_ns > 0 ? predicted_present_ns : commit_start_ns);
+    const bool still_fading = update_layer_surface_fades(output, &sample_ts);
     idle_update_inhibited(server);
 
-    wlr_scene_output *scene_output = wlr_scene_get_scene_output(scene, output->wlr);
-    if (scene_output == nullptr) {
-        return; // disabled: out of the layout, no scene output
-    }
-    bool rendered = output_commit_scene(output, scene_output);
+    const bool vrr_active = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    const bool want_tearing = output_wants_tearing(output);
+    bool tearing_used = false;
+    const bool rendered = output_commit_scene(output, scene_output, want_tearing, &tearing_used);
+
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t commit_end_ns = timespec_to_ns(now);
+    if (rendered) {
+        frame_clock_on_commit(&output->frame_clock, output->wlr->commit_seq,
+                              commit_start_ns, commit_end_ns,
+                              commit_deadline_ns, predicted_present_ns,
+                              used_late_latch, tearing_used || vrr_active);
+    }
+
     wlr_scene_output_send_frame_done(scene_output, &now);
 
     g_frame_fires_since_log++;
     if (rendered) {
         g_frame_renders_since_log++;
     }
+    if (used_late_latch) {
+        g_frame_late_latched_since_log++;
+    }
     if (now.tv_sec - g_frame_last_log.tv_sec >= 10) {
-        wlr_log(WLR_DEBUG, "output-frame: %llu fires, %llu actually rendered, over last ~10s",
+        wlr_log(WLR_DEBUG,
+                "output-frame: %llu fires, %llu rendered, %llu late-latched, over last ~10s",
                 static_cast<unsigned long long>(g_frame_fires_since_log),
-                static_cast<unsigned long long>(g_frame_renders_since_log));
+                static_cast<unsigned long long>(g_frame_renders_since_log),
+                static_cast<unsigned long long>(g_frame_late_latched_since_log));
         g_frame_fires_since_log = 0;
         g_frame_renders_since_log = 0;
+        g_frame_late_latched_since_log = 0;
         g_frame_last_log = now;
     }
 
-    // Biome's rendering is otherwise damage-driven, not continuous - an
-    // in-progress layer-surface fade (desktop/layer_shell.cpp) needs to
-    // explicitly keep the frame loop alive for its duration.
+    // Biome's rendering is damage-driven, so active fades keep the loop alive.
     if (still_fading) {
         wlr_output_schedule_frame(output->wlr);
     }
 
-    // ext-session-lock-v1: the `locked` event must not be sent until a
-    // locked frame has actually been presented on every output (not just
-    // scheduled) - see desktop/session_lock.cpp. This waits for every
-    // currently-enabled output to commit at least one frame after the lock
-    // began before declaring it satisfied.
+    // ext-session-lock-v1: wait for every enabled output to commit a locked frame
+    // before sending `locked`.
     if (server->session_locked && output->pending_lock_frame) {
         output->pending_lock_frame = false;
         session_lock_maybe_send_locked(server);
     }
+}
+
+static int handle_frame_timer(int fd, uint32_t mask, void *data) {
+    (void)mask;
+    auto *output = static_cast<BiomeOutput *>(data);
+    uint64_t expirations = 0;
+    while (read(fd, &expirations, sizeof(expirations)) > 0) {
+    }
+    if (!output->frame_timer_armed) {
+        return 0;
+    }
+    output->frame_timer_armed = false;
+    output_commit_frame(output, /*used_late_latch=*/true,
+                        output->planned_commit_deadline_ns, output->planned_present_ns);
+    return 0;
+}
+
+static void output_present(wl_listener *listener, void *data) {
+    BiomeOutput *output = wl_container_of(listener, output, present);
+    auto *event = static_cast<const wlr_output_event_present *>(data);
+
+    int64_t scene_duration_ns = -1;
+    if (output->scene_timer_valid &&
+        (event->flags & WLR_OUTPUT_PRESENT_HW_COMPLETION) != 0 &&
+        output->frame_clock.has_pending_commit &&
+        event->commit_seq == output->frame_clock.pending_commit_seq) {
+        scene_duration_ns = wlr_scene_timer_get_duration_ns(&output->scene_timer);
+        output_finish_scene_timer(output);
+    }
+
+    const int64_t refresh_ns = event->refresh > 0
+        ? static_cast<int64_t>(event->refresh)
+        : refresh_ns_from_mhz(output->wlr->refresh);
+    const bool vrr_active =
+        output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    frame_clock_on_present(&output->frame_clock, event->commit_seq, event->presented,
+                           timespec_to_ns(event->when), refresh_ns,
+                           scene_duration_ns, vrr_active);
+}
+
+// Called when this output is ready for a frame; arms the per-output late-latch
+// timerfd unless bypassed (tearing, VRR, lock frame, or unanchored clock).
+static void output_frame(wl_listener *listener, void *data) {
+    (void)data;
+    BiomeOutput *output = wl_container_of(listener, output, frame);
+    BiomeServer *server = output->server;
+    wlr_scene_output *scene_output = wlr_scene_get_scene_output(server->scene, output->wlr);
+    if (scene_output == nullptr || output->disabled || output->powered_off || !output->wlr->enabled) {
+        output_disarm_frame_timer(output);
+        return;
+    }
+
+    if (output->wlr->refresh > 0) {
+        frame_clock_set_refresh(&output->frame_clock, refresh_ns_from_mhz(output->wlr->refresh));
+    }
+
+    const bool lock_frame_needed = server->session_locked && output->pending_lock_frame;
+    const bool fades_active = layer_shell_has_active_fades(output);
+    if (!wlr_scene_output_needs_frame(scene_output) && !fades_active && !lock_frame_needed) {
+        output_disarm_frame_timer(output);
+        return;
+    }
+
+    const bool vrr_active = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    const bool want_tearing = output_wants_tearing(output);
+    const bool bypass = want_tearing || vrr_active || lock_frame_needed;
+
+    if (output->frame_timer_armed) {
+        if (!bypass) {
+            return; // Already armed for this vblank; coalesce intermediate damage.
+        }
+        output_disarm_frame_timer(output);
+    }
+
+    const int64_t now_ns = monotonic_now_ns();
+    const FramePlan plan = frame_clock_plan(&output->frame_clock, now_ns, bypass);
+    if (plan.should_delay && output_arm_frame_timer(output, plan)) {
+        return;
+    }
+
+    output_commit_frame(output, /*used_late_latch=*/false,
+                        plan.commit_deadline_ns, plan.predicted_present_ns);
 }
 
 // e.g. Wayland/X11 backends request a new mode when the output window resizes.
@@ -323,9 +493,20 @@ static void output_destroy(wl_listener *listener, void *data) {
     wlr_scene_node_destroy(&output->lock_tree->node);
 
     wl_list_remove(&output->frame.link);
+    wl_list_remove(&output->present.link);
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
+    output_disarm_frame_timer(output);
+    output_finish_scene_timer(output);
+    if (output->frame_timer_source != nullptr) {
+        wl_event_source_remove(output->frame_timer_source);
+        output->frame_timer_source = nullptr;
+    }
+    if (output->frame_timer_fd >= 0) {
+        close(output->frame_timer_fd);
+        output->frame_timer_fd = -1;
+    }
     BiomeServer *server = output->server;
     free(output);
     output_layout_changed_by_hardware(server);
@@ -379,6 +560,7 @@ void output_set_enabled(BiomeOutput *output, bool enabled, std::optional<std::pa
         }
         output->disabled = false;
     } else {
+        output_reset_frame_pacing(output);
         // Scene output and layout entry go first, so nothing below (layer close, relocation,
         // hiding the lock rect) can enter a surface into an output mid-destroy (wlroots asserts).
         if (wlr_scene_output *scene_output = wlr_scene_get_scene_output(server->scene, output->wlr)) {
@@ -529,9 +711,24 @@ static void server_new_output(wl_listener *listener, void *data) {
     auto *output = static_cast<BiomeOutput *>(calloc(1, sizeof(BiomeOutput)));
     output->wlr = wlr_output;
     output->server = server;
+    output->frame_timer_fd = -1;
+    frame_clock_init(&output->frame_clock, refresh_ns_from_mhz(wlr_output->refresh));
+
+    output->frame_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (output->frame_timer_fd >= 0) {
+        output->frame_timer_source = wl_event_loop_add_fd(
+            wl_display_get_event_loop(server->display),
+            output->frame_timer_fd, WL_EVENT_READABLE, handle_frame_timer, output);
+        if (output->frame_timer_source == nullptr) {
+            close(output->frame_timer_fd);
+            output->frame_timer_fd = -1;
+        }
+    }
 
     output->frame.notify = output_frame;
     wl_signal_add(&wlr_output->events.frame, &output->frame);
+    output->present.notify = output_present;
+    wl_signal_add(&wlr_output->events.present, &output->present);
     output->request_state.notify = output_request_state;
     wl_signal_add(&wlr_output->events.request_state, &output->request_state);
     output->destroy.notify = output_destroy;

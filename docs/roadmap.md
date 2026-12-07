@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
 
-- **Per-output frame pacing & slow-app fence gating** ([detail](frame-pacing.md)).
-  Per-output `timerfd` late-latching frame clock (`wlr_output->events.present`
-  + `wlr_scene_timer`, bypassed for tearing / VRR direct scanout) plus
-  `wlr_surface_lock_pending` commit fence gating on unsignaled explicit-sync
-  timelines so a slow client cannot stall cursor motion or other windows.
 - **Prefer wlroots' built-in Vulkan renderer (`wlr_vk_renderer`).** Try
   `wlr_vk_renderer` first (falling back to `wlr_renderer_autocreate()` /
   GLES2/pixman unless `WLR_RENDERER` is set). Unlocks hardware input/output

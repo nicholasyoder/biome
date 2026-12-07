@@ -35,6 +35,7 @@ bool apply_power(BiomeOutput *output) {
         return false;
     }
     if (!on) {
+        output_reset_frame_pacing(output);
         // An off output will never present the locked frame it's waiting on.
         output->pending_lock_frame = false;
         session_lock_maybe_send_locked(output->server);

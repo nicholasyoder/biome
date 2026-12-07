@@ -406,6 +406,7 @@ void scanout_fade_start_fade_out(BiomeScanoutFade *fade) {
     }
 
     fade->phase = ScanoutFadePhase::Out;
+    fade->fade_in_done = false;
     fade->fade_from = current;
     clock_gettime(CLOCK_MONOTONIC, &fade->fade_start);
     // wrapper may be destroyed at any point from here on;

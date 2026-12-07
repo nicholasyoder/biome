@@ -883,3 +883,40 @@ locker.
   `count`), coalescing `count` while an unclaimed marker from the same
   `supervisor_pid` still exists so a shell can claim it via atomic rename after
   unlock.
+
+## Frame pacing & commit fence gating (`core/frame_clock.{h,cpp}`, `core/output.cpp`, `core/commit_fence.{h,cpp}`)
+
+- **Per-output late-latching (`FrameClock`, `timerfd`):** each `BiomeOutput`
+  anchors its vblank grid from `wlr_output->events.present` and arms a
+  `CLOCK_MONOTONIC` `TFD_TIMER_ABSTIME` `timerfd` (with `PR_SET_TIMERSLACK=1`
+  set after forking `-s`) to wake at `next_vblank - (worst_cost + margin)`
+  instead of committing immediately on `events.frame`. Intermediate damage while
+  the timer is armed is coalesced.
+- **Cost & adaptive margin:** frame cost is a rolling 1 s worst case (10 × 100 ms
+  buckets) of both CPU commit wall time and `wlr_scene_timer_get_duration_ns()`.
+  `wlr_scene_timer` is read at `events.present` when `WLR_OUTPUT_PRESENT_HW_COMPLETION`
+  is set (DRM), or deferred to the start of the next frame commit on backends
+  whose `present` fires before GPU completion (headless), and finished across all
+  outputs before destroying the old renderer in `core/renderer.cpp`. Missed
+  vblanks widen the safety margin and clean hits decay it; consistent lateness
+  despite pre-vblank headroom learns fixed multi-vblank host latency (nested
+  backends) rather than inflating the margin forever.
+- **Bypass & damage discipline:** late-latching is bypassed when tearing
+  (`tearing_page_flip`), VRR (`WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED`), or a pending
+  session-lock frame is active, or when the refresh rate / vblank phase is
+  unknown or stale (> 5 s idle). Commits check `wlr_scene_output_needs_frame()`
+  first so idle outputs never submit blocking bufferless commits on mixed-Hz
+  setups. Layer-shell fades (`desktop/layer_shell.cpp`) sample against the
+  predicted presentation timestamp. Output disable and DPMS power-off disarm
+  the timer and reset pacing state.
+- **Slow-app commit fence gating (`core/commit_fence.{h,cpp}`):** when explicit
+  sync (`wlr_linux_drm_syncobj_manager_v1`) is active, Biome hooks
+  `compositor->events.new_surface` → `surface->events.client_commit` and locates
+  the surface's pending syncobj state via the parallel public
+  `wlr_surface_state::synced` arrays (matching the pointer returned by
+  `wlr_linux_drm_syncobj_v1_get_surface_state()`, without touching `WLR_PRIVATE`).
+  Unsignaled acquire timelines (checked with `DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT`)
+  are held with `wlr_surface_lock_pending()` and a `wlr_drm_syncobj_timeline_waiter`
+  (`flags = 0`, waiting for materialization and signal) capped at 32 waiters per
+  surface. Signaling unlocks via `wlr_surface_unlock_cached()`; surface destroy
+  cancels waiters without unlocking a tearing-down surface.

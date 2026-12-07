@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Add per-output late-latching frame pacing (cutting input-to-photon latency and keeping mixed-refresh monitors smooth) and explicit-sync commit fence gating so a slow GPU app cannot stall the cursor or other windows
   - Add supervised crash recovery (`biome --supervise`), keeping the Wayland socket open so Qt clients reconnect across compositor restarts, preserving session lock state fail-closed, and capping crash loops
 
 * Release 0.6.0 - 2026-12-06

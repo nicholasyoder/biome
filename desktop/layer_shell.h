@@ -23,9 +23,13 @@ bool layer_shell_claim_exclusive_focus(BiomeServer *server);
 // rest, leaving the remainder in output->usable_area.
 void arrange_layers(BiomeOutput *output);
 
-// Steps this output's fades (core/fade_config.h). True while any is still
-// running: the caller must schedule another frame.
-bool update_layer_surface_fades(BiomeOutput *output);
+// True if any opacity or scanout fade on this output still needs ticks.
+bool layer_shell_has_active_fades(BiomeOutput *output);
+
+// Steps this output's fades (core/fade_config.h), sampled at `sample_time`
+// (predicted presentation time, or current CLOCK_MONOTONIC if null). True while
+// any is still running: the caller must schedule another frame.
+bool update_layer_surface_fades(BiomeOutput *output, const timespec *sample_time = nullptr);
 
 // Closes every layer surface bound to this output (`closed` event) and drops
 // its in-flight fades. Called when the output is disabled or destroyed (the

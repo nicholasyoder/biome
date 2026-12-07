@@ -26,6 +26,7 @@
 #include <drm/drm.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -747,6 +748,67 @@ static void sync_cb_done(void *d, struct wl_callback *cb, uint32_t t) {
 }
 static const struct wl_callback_listener sync_cb_listener = {sync_cb_done};
 
+static int pump_pres_done;
+static void pump_fb_sync_output(void *d, struct wp_presentation_feedback *fb, struct wl_output *out) {
+    (void)d; (void)fb; (void)out;
+}
+static void pump_fb_presented(void *d, struct wp_presentation_feedback *fb,
+                              uint32_t tv_sec_hi, uint32_t tv_sec_lo, uint32_t tv_nsec,
+                              uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+    (void)d; (void)tv_sec_hi; (void)tv_sec_lo; (void)tv_nsec;
+    (void)refresh; (void)seq_hi; (void)seq_lo; (void)flags;
+    wp_presentation_feedback_destroy(fb);
+    pump_pres_done = 1;
+}
+static void pump_fb_discarded(void *d, struct wp_presentation_feedback *fb) {
+    (void)d;
+    wp_presentation_feedback_destroy(fb);
+    pump_pres_done = -1;
+}
+static const struct wp_presentation_feedback_listener pump_fb_listener = {
+    pump_fb_sync_output, pump_fb_presented, pump_fb_discarded,
+};
+
+static int run_frame_pump(int count) {
+    if (!presentation || count <= 0) {
+        fprintf(stderr, "frame-pump requires wp_presentation and count > 0\n");
+        return 1;
+    }
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    wait_configure(s);
+
+    struct wl_buffer *bufs[2] = {
+        make_buffer(300, 200, 0xff4080c0),
+        make_buffer(300, 200, 0xffc08040),
+    };
+    for (int i = 0; i < count; i++) {
+        sync_frame_done = 0;
+        pump_pres_done = 0;
+        struct wl_callback *cb = wl_surface_frame(s);
+        wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+        struct wp_presentation_feedback *fb = wp_presentation_feedback(presentation, s);
+        wp_presentation_feedback_add_listener(fb, &pump_fb_listener, NULL);
+        wl_surface_attach(s, bufs[i & 1], 0, 0);
+        wl_surface_damage(s, 0, 0, 300, 200);
+        wl_surface_commit(s);
+        while (!sync_frame_done || !pump_pres_done) {
+            if (wl_display_dispatch(display) < 0) return 1;
+        }
+        if (pump_pres_done < 0) {
+            fprintf(stderr, "frame %d discarded unexpectedly\n", i + 1);
+            return 1;
+        }
+        say("frame-pump %d/%d presented", i + 1, count);
+    }
+    say("frame-pump done %d", count);
+    return 0;
+}
+
 static int syncobj_create_and_export(int drm_fd, uint32_t *handle_out) {
     struct drm_syncobj_create cr = {0};
     if (ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_CREATE, &cr) != 0) {
@@ -883,6 +945,134 @@ static int run_explicit_sync(const char *drm_node, int hold) {
         }
     }
     close(drm_fd);
+    return 0;
+}
+
+static int run_fence_gate(const char *drm_node) {
+    if (!syncobj_manager) {
+        fprintf(stderr, "wp_linux_drm_syncobj_manager_v1 global missing\n");
+        return 1;
+    }
+    int drm_fd = open(drm_node, O_RDWR | O_CLOEXEC);
+    if (drm_fd < 0) {
+        perror("open drm_node");
+        return 1;
+    }
+    uint32_t acq_handle = 0, acq2_handle = 0, rel_handle = 0;
+    int acq_fd = syncobj_create_and_export(drm_fd, &acq_handle);
+    int acq2_fd = syncobj_create_and_export(drm_fd, &acq2_handle);
+    int rel_fd = syncobj_create_and_export(drm_fd, &rel_handle);
+    if (acq_fd < 0 || acq2_fd < 0 || rel_fd < 0) {
+        if (acq_fd >= 0) close(acq_fd);
+        if (acq2_fd >= 0) close(acq2_fd);
+        if (rel_fd >= 0) close(rel_fd);
+        close(drm_fd);
+        return 1;
+    }
+    struct wp_linux_drm_syncobj_timeline_v1 *acq_tl =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobj_manager, acq_fd);
+    struct wp_linux_drm_syncobj_timeline_v1 *acq2_tl =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobj_manager, acq2_fd);
+    struct wp_linux_drm_syncobj_timeline_v1 *rel_tl =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobj_manager, rel_fd);
+    close(acq_fd);
+    close(acq2_fd);
+    close(rel_fd);
+
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    struct wp_linux_drm_syncobj_surface_v1 *sync_surf =
+        wp_linux_drm_syncobj_manager_v1_get_surface(syncobj_manager, s);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    wait_configure(s);
+    say("fence-ready");
+
+    char line[256];
+    int color_idx = 0;
+    while (fgets(line, sizeof line, stdin)) {
+        uint64_t acq_pt = 0, rel_pt = 0;
+        char extra[32] = "";
+        if (sscanf(line, "commit2 %" SCNu64 " %" SCNu64, &acq_pt, &rel_pt) == 2) {
+            struct wl_buffer *buf = make_buffer(200, 150, 0xff204060u + (uint32_t)(color_idx++ * 0x101010));
+            sync_frame_done = 0;
+            struct wl_callback *cb = wl_surface_frame(s);
+            wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+            wl_surface_attach(s, buf, 0, 0);
+            wl_surface_damage(s, 0, 0, 200, 150);
+            wp_linux_drm_syncobj_surface_v1_set_acquire_point(
+                sync_surf, acq2_tl, (uint32_t)(acq_pt >> 32), (uint32_t)acq_pt);
+            wp_linux_drm_syncobj_surface_v1_set_release_point(
+                sync_surf, rel_tl, (uint32_t)(rel_pt >> 32), (uint32_t)rel_pt);
+            wl_surface_commit(s);
+            if (wl_display_roundtrip(display) < 0) return 1;
+            say("committed2 %" PRIu64, acq_pt);
+        } else if (sscanf(line, "commit %" SCNu64 " %" SCNu64 " %31s", &acq_pt, &rel_pt, extra) >= 2) {
+            if (!strcmp(extra, "signal")) {
+                if (syncobj_timeline_signal(drm_fd, acq_handle, acq_pt) != 0) {
+                    perror("signal acq");
+                    return 1;
+                }
+            }
+            struct wl_buffer *buf = make_buffer(200, 150, 0xff204060u + (uint32_t)(color_idx++ * 0x101010));
+            sync_frame_done = 0;
+            struct wl_callback *cb = wl_surface_frame(s);
+            wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+            wl_surface_attach(s, buf, 0, 0);
+            wl_surface_damage(s, 0, 0, 200, 150);
+            wp_linux_drm_syncobj_surface_v1_set_acquire_point(
+                sync_surf, acq_tl, (uint32_t)(acq_pt >> 32), (uint32_t)acq_pt);
+            wp_linux_drm_syncobj_surface_v1_set_release_point(
+                sync_surf, rel_tl, (uint32_t)(rel_pt >> 32), (uint32_t)rel_pt);
+            wl_surface_commit(s);
+            if (wl_display_roundtrip(display) < 0) return 1;
+            say("committed %" PRIu64, acq_pt);
+        } else if (sscanf(line, "signal2 %" SCNu64, &acq_pt) == 1) {
+            if (syncobj_timeline_signal(drm_fd, acq2_handle, acq_pt) != 0) {
+                perror("signal acq2");
+                return 1;
+            }
+            say("signaled2 %" PRIu64, acq_pt);
+        } else if (sscanf(line, "signal %" SCNu64, &acq_pt) == 1) {
+            if (syncobj_timeline_signal(drm_fd, acq_handle, acq_pt) != 0) {
+                perror("signal acq");
+                return 1;
+            }
+            say("signaled %" PRIu64, acq_pt);
+        } else if (!strncmp(line, "wait-frame", 10)) {
+            while (!sync_frame_done) {
+                if (wl_display_dispatch(display) < 0) return 1;
+            }
+            say("frame-done");
+        } else if (!strncmp(line, "check-not-done", 14)) {
+            if (wl_display_roundtrip(display) < 0) return 1;
+            say("%s", sync_frame_done ? "unexpected-frame-done" : "still-pending");
+        } else if (sscanf(line, "check-rel-unsignaled %" SCNu64, &rel_pt) == 1) {
+            int signaled = syncobj_timeline_wait(drm_fd, rel_handle, rel_pt, 0) == 0;
+            say("%s %" PRIu64, signaled ? "rel-premature" : "rel-unsignaled", rel_pt);
+        } else if (sscanf(line, "wait-rel %" SCNu64, &rel_pt) == 1) {
+            if (syncobj_timeline_wait(drm_fd, rel_handle, rel_pt, 2000) != 0) {
+                perror("wait-rel");
+                return 1;
+            }
+            say("rel-signaled %" PRIu64, rel_pt);
+        } else if (!strncmp(line, "quit", 4)) {
+            break;
+        }
+    }
+
+    wp_linux_drm_syncobj_surface_v1_destroy(sync_surf);
+    xdg_toplevel_destroy(t);
+    xdg_surface_destroy(xs);
+    wl_surface_destroy(s);
+    wp_linux_drm_syncobj_timeline_v1_destroy(acq_tl);
+    wp_linux_drm_syncobj_timeline_v1_destroy(acq2_tl);
+    wp_linux_drm_syncobj_timeline_v1_destroy(rel_tl);
+    wl_display_roundtrip(display);
+    close(drm_fd);
+    say("fence-quit");
     return 0;
 }
 
@@ -1619,10 +1809,17 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "presentation")) {
         return run_presentation();
     }
+    if (!strcmp(mode, "frame-pump")) {
+        return run_frame_pump(argc > 2 ? atoi(argv[2]) : 5);
+    }
     if (!strcmp(mode, "explicit-sync")) {
         const char *drm_node = argc > 2 ? argv[2] : "/dev/dri/renderD128";
         int hold = argc > 3 && !strcmp(argv[3], "hold");
         return run_explicit_sync(drm_node, hold);
+    }
+    if (!strcmp(mode, "fence-gate")) {
+        const char *drm_node = argc > 2 ? argv[2] : "/dev/dri/renderD128";
+        return run_fence_gate(drm_node);
     }
     if (!strcmp(mode, "color-repr")) {
         int hold = argc > 2 && !strcmp(argv[2], "hold");
