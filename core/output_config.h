@@ -37,6 +37,9 @@ struct OutputConfig {
     // then show washed out.
     enum class RgbRange { Full, Automatic, Limited };
     RgbRange rgb_range = RgbRange::Full;
+
+    // Explicit wlr-output-management-v1 / config VRR preference (false = auto for fullscreen).
+    bool adaptive_sync = false;
 };
 
 // "WIDTHxHEIGHT[@HZ]"; nullopt for "preferred" or malformed input (logged).

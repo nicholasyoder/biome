@@ -32,6 +32,7 @@ void remember_live_state(BiomeOutput *output) {
     }
     cfg.scale = wlr_output->scale;
     cfg.transform = wlr_output->transform;
+    cfg.adaptive_sync = output->adaptive_sync_requested;
     if (cfg.enabled) {
         cfg.position = std::make_pair(output->layout_x, output->layout_y);
     }
@@ -47,6 +48,11 @@ void publish_configuration(BiomeServer *server) {
         head->state.enabled = !output->disabled;
         head->state.x = output->layout_x;
         head->state.y = output->layout_y;
+        // Report the logical VRR setting on VRR-capable outputs so fullscreen
+        // auto-VRR isn't exposed/persisted as always-on; keep fixed backends' real status.
+        if (output->wlr->adaptive_sync_supported) {
+            head->state.adaptive_sync_enabled = output->adaptive_sync_requested;
+        }
     }
     wlr_output_manager_v1_set_configuration(server->output_mgmt.manager, config);
 }
@@ -200,7 +206,11 @@ void handle_configuration(BiomeServer *server, wlr_output_configuration_v1 *conf
             if (output == nullptr) {
                 continue;
             }
+            output->adaptive_sync_failed = false;
             if (head->state.enabled) {
+                if (output->wlr->adaptive_sync_supported) {
+                    output->adaptive_sync_requested = head->state.adaptive_sync_enabled;
+                }
                 output_set_enabled(output, true, std::make_pair(head->state.x, head->state.y));
             } else if (!output->disabled) {
                 output_set_enabled(output, false);

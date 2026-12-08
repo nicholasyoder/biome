@@ -56,6 +56,7 @@
 #include "security-context-v1-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
@@ -71,6 +72,9 @@ static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
+static struct zwlr_output_manager_v1 *output_manager;
+static uint32_t output_manager_serial;
+static int output_manager_done;
 static struct zwlr_output_power_manager_v1 *power_manager;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation_mgr;
@@ -480,6 +484,8 @@ static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener inhibitor_liste
     inhibitor_active, inhibitor_inactive
 };
 
+static const struct zwlr_output_manager_v1_listener output_manager_listener;
+
 // ---- registry ----
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     (void)d;
@@ -497,6 +503,9 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 1);
     } else if (!strcmp(iface, ext_session_lock_manager_v1_interface.name)) {
         lock_manager = wl_registry_bind(r, name, &ext_session_lock_manager_v1_interface, 1);
+    } else if (!strcmp(iface, zwlr_output_manager_v1_interface.name)) {
+        output_manager = wl_registry_bind(r, name, &zwlr_output_manager_v1_interface, v < 4 ? v : 4);
+        zwlr_output_manager_v1_add_listener(output_manager, &output_manager_listener, NULL);
     } else if (!strcmp(iface, zwlr_output_power_manager_v1_interface.name)) {
         power_manager = wl_registry_bind(r, name, &zwlr_output_power_manager_v1_interface, 1);
     } else if (!strcmp(iface, ext_workspace_manager_v1_interface.name)) {
@@ -1756,6 +1765,257 @@ static int run_activate_win(const char *title) {
     return 0;
 }
 
+// ---- wlr-output-management-v1 ----
+struct om_head {
+    struct zwlr_output_head_v1 *head;
+    char name[32];
+    int enabled;
+    int32_t x, y;
+    uint32_t adaptive_sync;
+};
+static struct om_head om_heads[MAX_OUTPUTS];
+static int om_nheads;
+
+static void om_head_name(void *d, struct zwlr_output_head_v1 *h, const char *name) {
+    (void)h;
+    snprintf(((struct om_head *)d)->name, 32, "%s", name);
+}
+static void om_head_desc(void *d, struct zwlr_output_head_v1 *h, const char *desc) { (void)d; (void)h; (void)desc; }
+static void om_head_phys(void *d, struct zwlr_output_head_v1 *h, int32_t w, int32_t ht) { (void)d; (void)h; (void)w; (void)ht; }
+static void om_head_mode(void *d, struct zwlr_output_head_v1 *h, struct zwlr_output_mode_v1 *m) { (void)d; (void)h; (void)m; }
+static void om_head_enabled(void *d, struct zwlr_output_head_v1 *h, int32_t en) {
+    (void)h;
+    ((struct om_head *)d)->enabled = en != 0;
+}
+static void om_head_current_mode(void *d, struct zwlr_output_head_v1 *h, struct zwlr_output_mode_v1 *m) { (void)d; (void)h; (void)m; }
+static void om_head_pos(void *d, struct zwlr_output_head_v1 *h, int32_t x, int32_t y) {
+    (void)h;
+    ((struct om_head *)d)->x = x;
+    ((struct om_head *)d)->y = y;
+}
+static void om_head_transform(void *d, struct zwlr_output_head_v1 *h, int32_t t) { (void)d; (void)h; (void)t; }
+static void om_head_scale(void *d, struct zwlr_output_head_v1 *h, wl_fixed_t s) { (void)d; (void)h; (void)s; }
+static void om_head_finished(void *d, struct zwlr_output_head_v1 *h) { (void)d; (void)h; }
+static void om_head_make(void *d, struct zwlr_output_head_v1 *h, const char *m) { (void)d; (void)h; (void)m; }
+static void om_head_model(void *d, struct zwlr_output_head_v1 *h, const char *m) { (void)d; (void)h; (void)m; }
+static void om_head_serial(void *d, struct zwlr_output_head_v1 *h, const char *s) { (void)d; (void)h; (void)s; }
+static void om_head_adaptive_sync(void *d, struct zwlr_output_head_v1 *h, uint32_t state) {
+    (void)h;
+    ((struct om_head *)d)->adaptive_sync = state;
+}
+static const struct zwlr_output_head_v1_listener om_head_listener = {
+    om_head_name, om_head_desc, om_head_phys, om_head_mode, om_head_enabled,
+    om_head_current_mode, om_head_pos, om_head_transform, om_head_scale,
+    om_head_finished, om_head_make, om_head_model, om_head_serial, om_head_adaptive_sync,
+};
+
+static void om_mgr_head(void *d, struct zwlr_output_manager_v1 *m, struct zwlr_output_head_v1 *h) {
+    (void)d; (void)m;
+    if (om_nheads < MAX_OUTPUTS) {
+        struct om_head *oh = &om_heads[om_nheads++];
+        memset(oh, 0, sizeof(*oh));
+        oh->head = h;
+        zwlr_output_head_v1_add_listener(h, &om_head_listener, oh);
+    }
+}
+static void om_mgr_done(void *d, struct zwlr_output_manager_v1 *m, uint32_t serial) {
+    (void)d; (void)m;
+    output_manager_serial = serial;
+    output_manager_done++;
+}
+static void om_mgr_finished(void *d, struct zwlr_output_manager_v1 *m) { (void)d; (void)m; }
+static const struct zwlr_output_manager_v1_listener output_manager_listener = {
+    om_mgr_head, om_mgr_done, om_mgr_finished,
+};
+
+static int om_cfg_result;
+static void om_cfg_succeeded(void *d, struct zwlr_output_configuration_v1 *c) {
+    (void)d; (void)c;
+    om_cfg_result = 1;
+}
+static void om_cfg_failed(void *d, struct zwlr_output_configuration_v1 *c) {
+    (void)d; (void)c;
+    om_cfg_result = 2;
+}
+static void om_cfg_cancelled(void *d, struct zwlr_output_configuration_v1 *c) {
+    (void)d; (void)c;
+    om_cfg_result = 3;
+}
+static const struct zwlr_output_configuration_v1_listener om_cfg_listener = {
+    om_cfg_succeeded, om_cfg_failed, om_cfg_cancelled,
+};
+
+static int run_output_mgmt(int argc, char **argv) {
+    if (!output_manager) {
+        fprintf(stderr, "zwlr_output_manager_v1 missing\n");
+        return 1;
+    }
+    while (!output_manager_done) {
+        if (wl_display_dispatch(display) < 0) return 1;
+    }
+    const char *sub = argc > 2 ? argv[2] : "list";
+    if (!strcmp(sub, "list")) {
+        for (int i = 0; i < om_nheads; i++) {
+            say("head %s enabled=%d adaptive_sync=%s", om_heads[i].name, om_heads[i].enabled,
+                om_heads[i].adaptive_sync == ZWLR_OUTPUT_HEAD_V1_ADAPTIVE_SYNC_STATE_ENABLED ? "enabled" : "disabled");
+        }
+        return 0;
+    }
+    if (!strcmp(sub, "set-vrr") && argc > 4) {
+        const char *target = argv[3];
+        uint32_t vrr = !strcmp(argv[4], "on")
+            ? ZWLR_OUTPUT_HEAD_V1_ADAPTIVE_SYNC_STATE_ENABLED
+            : ZWLR_OUTPUT_HEAD_V1_ADAPTIVE_SYNC_STATE_DISABLED;
+        struct zwlr_output_configuration_v1 *cfg =
+            zwlr_output_manager_v1_create_configuration(output_manager, output_manager_serial);
+        zwlr_output_configuration_v1_add_listener(cfg, &om_cfg_listener, NULL);
+        for (int i = 0; i < om_nheads; i++) {
+            if (!om_heads[i].enabled) {
+                zwlr_output_configuration_v1_disable_head(cfg, om_heads[i].head);
+                continue;
+            }
+            struct zwlr_output_configuration_head_v1 *ch =
+                zwlr_output_configuration_v1_enable_head(cfg, om_heads[i].head);
+            zwlr_output_configuration_head_v1_set_position(ch, om_heads[i].x, om_heads[i].y);
+            if (!strcmp(om_heads[i].name, target)) {
+                zwlr_output_configuration_head_v1_set_adaptive_sync(ch, vrr);
+            }
+        }
+        om_cfg_result = 0;
+        zwlr_output_configuration_v1_apply(cfg);
+        while (!om_cfg_result) {
+            if (wl_display_dispatch(display) < 0) return 1;
+        }
+        say("apply %s", om_cfg_result == 1 ? "succeeded" : (om_cfg_result == 2 ? "failed" : "cancelled"));
+        zwlr_output_configuration_v1_destroy(cfg);
+        wl_display_roundtrip(display);
+        return 0;
+    }
+    fprintf(stderr, "usage: output-mgmt list | set-vrr <name> <on|off>\n");
+    return 2;
+}
+
+static int run_fs_win(const char *title) {
+    xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    wl_surface_add_listener(s, &surface_listener, NULL);
+    window_surface = s;
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+    xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
+    struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
+    xdg_toplevel_set_title(t, title);
+    wait_configure(s);
+    struct wl_buffer *bufs[2] = {
+        make_buffer(400, 300, 0xff40a040),
+        make_buffer(400, 300, 0xff4040a0),
+    };
+    int cur = 0;
+    wl_surface_attach(s, bufs[cur], 0, 0);
+    wl_surface_damage(s, 0, 0, 400, 300);
+    wl_surface_commit(s);
+    wl_display_roundtrip(display);
+    say("ready");
+
+    char line[256];
+    size_t used = 0;
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) return 1;
+        }
+        wl_display_flush(display);
+        struct pollfd pfds[2] = {
+            {.fd = wl_display_get_fd(display), .events = POLLIN},
+            {.fd = STDIN_FILENO, .events = POLLIN},
+        };
+        if (poll(pfds, 2, -1) < 0) {
+            wl_display_cancel_read(display);
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pfds[0].revents & POLLIN) {
+            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) {
+                break;
+            }
+        } else {
+            wl_display_cancel_read(display);
+        }
+        if (pfds[1].revents & (POLLIN | POLLHUP)) {
+            char ch;
+            ssize_t n = read(STDIN_FILENO, &ch, 1);
+            if (n <= 0) break;
+            if (ch == '\n' || used + 1 >= sizeof line) {
+                line[used] = '\0';
+                used = 0;
+                char cmd[32], arg[64];
+                if (sscanf(line, "%31s %63s", cmd, arg) == 2 && !strcmp(cmd, "fs")) {
+                    struct wl_output *target = NULL;
+                    for (int i = 0; i < MAX_OUTPUTS; i++) {
+                        if (outputs[i].wl && !strcmp(outputs[i].name, arg)) {
+                            target = outputs[i].wl;
+                            break;
+                        }
+                    }
+                    configured = 0;
+                    xdg_toplevel_set_fullscreen(t, target);
+                    while (!configured) {
+                        if (wl_display_dispatch(display) < 0) return 1;
+                    }
+                    cur ^= 1;
+                    wl_surface_attach(s, bufs[cur], 0, 0);
+                    wl_surface_damage(s, 0, 0, 400, 300);
+                    sync_frame_done = 0;
+                    struct wl_callback *cb = wl_surface_frame(s);
+                    wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+                    wl_surface_commit(s);
+                    while (!sync_frame_done) {
+                        if (wl_display_dispatch(display) < 0) return 1;
+                    }
+                    say("fs-done %s", arg);
+                } else if (!strcmp(line, "unfs")) {
+                    configured = 0;
+                    xdg_toplevel_unset_fullscreen(t);
+                    while (!configured) {
+                        if (wl_display_dispatch(display) < 0) return 1;
+                    }
+                    cur ^= 1;
+                    wl_surface_attach(s, bufs[cur], 0, 0);
+                    wl_surface_damage(s, 0, 0, 400, 300);
+                    sync_frame_done = 0;
+                    struct wl_callback *cb = wl_surface_frame(s);
+                    wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+                    wl_surface_commit(s);
+                    while (!sync_frame_done) {
+                        if (wl_display_dispatch(display) < 0) return 1;
+                    }
+                    say("unfs-done");
+                } else if (sscanf(line, "%31s %63s", cmd, arg) == 2 && !strcmp(cmd, "pump")) {
+                    int count = atoi(arg);
+                    for (int i = 0; i < count; i++) {
+                        cur ^= 1;
+                        wl_surface_attach(s, bufs[cur], 0, 0);
+                        wl_surface_damage(s, 0, 0, 400, 300);
+                        sync_frame_done = 0;
+                        struct wl_callback *cb = wl_surface_frame(s);
+                        wl_callback_add_listener(cb, &sync_cb_listener, NULL);
+                        wl_surface_commit(s);
+                        while (!sync_frame_done) {
+                            if (wl_display_dispatch(display) < 0) return 1;
+                        }
+                    }
+                    say("pumped %d", count);
+                } else if (!strcmp(line, "quit")) {
+                    break;
+                }
+            } else {
+                line[used++] = ch;
+            }
+        }
+    }
+    say("fs-quit");
+    return 0;
+}
+
 static void on_sigusr1(int sig) {
     (void)sig;
     unlock_requested = 1;
@@ -1838,6 +2098,12 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "activate-win")) {
         return run_activate_win(argc > 2 ? argv[2] : "act-win");
+    }
+    if (!strcmp(mode, "output-mgmt")) {
+        return run_output_mgmt(argc, argv);
+    }
+    if (!strcmp(mode, "fs-win")) {
+        return run_fs_win(argc > 2 ? argv[2] : "fs-win");
     }
     if (!strcmp(mode, "vkey")) {
         uint32_t code = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 30;

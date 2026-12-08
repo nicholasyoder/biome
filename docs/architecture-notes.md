@@ -939,3 +939,24 @@ locker.
   (`flags = 0`, waiting for materialization and signal) capped at 32 waiters per
   surface. Signaling unlocks via `wlr_surface_unlock_cached()`; surface destroy
   cancels waiters without unlocking a tearing-down surface.
+
+## Variable Refresh Rate / adaptive sync (`core/output.cpp`, `core/output_management.cpp`, `core/output_config.cpp`)
+
+- **Auto-VRR policy:** on VRR-capable outputs (`wlr_output->adaptive_sync_supported`),
+  Biome enables adaptive sync automatically whenever a visible fullscreen toplevel
+  (in `layers.fullscreen`, enabled, `!reposition_pending`, not session-locked) sits on
+  that output, and disables it once none remains. Fixed-status backends (nested Wayland/X11,
+  headless, non-VRR DRM) have `adaptive_sync_supported == false` and are never toggled.
+- **Test ordering & failure caching:** VRR transitions piggyback on real scene commits
+  and are tested with `wlr_output_test_state()` before `tearing_page_flip` (DRM atomic
+  rejects async page-flips on the same commit as a CRTC property change, so tearing yields
+  only on the transition frame). A rejected enable sets `BiomeOutput::adaptive_sync_failed`
+  so unsupported modes aren't re-tested every frame; the cache clears on mode/output-management
+  changes and output re-enable.
+- **Persistence & `wlr-output-management-v1`:** `OutputConfig::adaptive_sync` (default
+  `false`, persisted in `[Outputs]` of `Biome.conf`) tracks explicit `wlr-output-management-v1`
+  enable requests (`true` = always-on VRR, `false` = default fullscreen auto-VRR). On startup,
+  a rejected configured `adaptive_sync=true` retries the same mode without VRR and caches the
+  failure rather than disabling the output. `publish_configuration()` reports the logical
+  `adaptive_sync_requested` state on VRR-capable outputs so fullscreen auto-VRR neither churns
+  display-profile clients nor gets mis-persisted as always-on during unrelated applies.
