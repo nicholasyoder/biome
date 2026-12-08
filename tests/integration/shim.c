@@ -12,7 +12,11 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/config.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#if WLR_HAS_VULKAN_RENDERER
+#include <wlr/render/vulkan.h>
+#endif
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
@@ -75,6 +79,12 @@ static void tap_on(struct wlr_keyboard *k, uint32_t key) {
 }
 
 static int consume(const char *name) {
+    if (!dir) {
+        dir = getenv("XDG_RUNTIME_DIR");
+    }
+    if (!dir) {
+        return 0;
+    }
     char path[512];
     snprintf(path, sizeof path, "%s/%s", dir, name);
     return unlink(path) == 0;
@@ -118,21 +128,39 @@ static int on_timer(void *data) {
     return 0;
 }
 
+static void track_renderer(struct wlr_renderer *r) {
+    if (!r) {
+        return;
+    }
+    if (current_renderer) {
+        wl_list_remove(&renderer_destroy.link);
+    }
+    current_renderer = r;
+    renderer_destroy.notify = handle_renderer_destroy;
+    wl_signal_add(&r->events.destroy, &renderer_destroy);
+}
+
+#if WLR_HAS_VULKAN_RENDERER
+struct wlr_renderer *wlr_vk_renderer_create_with_drm_fd(int drm_fd) {
+    struct wlr_renderer *(*real)(int) = dlsym(RTLD_NEXT, "wlr_vk_renderer_create_with_drm_fd");
+    if (consume("fail-next-vk-renderer")) {
+        fprintf(stderr, "SHIM: failing wlr_vk_renderer_create_with_drm_fd\n");
+        return NULL;
+    }
+    struct wlr_renderer *r = real(drm_fd);
+    track_renderer(r);
+    return r;
+}
+#endif
+
 struct wlr_renderer *wlr_renderer_autocreate(struct wlr_backend *backend) {
     struct wlr_renderer *(*real)(struct wlr_backend *) = dlsym(RTLD_NEXT, "wlr_renderer_autocreate");
-    if (dir && consume("fail-next-renderer")) {
+    if (consume("fail-next-renderer")) {
         fprintf(stderr, "SHIM: failing wlr_renderer_autocreate\n");
         return NULL;
     }
     struct wlr_renderer *r = real(backend);
-    if (r) {
-        if (current_renderer) {
-            wl_list_remove(&renderer_destroy.link);
-        }
-        current_renderer = r;
-        renderer_destroy.notify = handle_renderer_destroy;
-        wl_signal_add(&r->events.destroy, &renderer_destroy);
-    }
+    track_renderer(r);
     return r;
 }
 

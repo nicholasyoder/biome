@@ -69,6 +69,25 @@ sway/KWin policy.
 
 ## GPU reset recovery & log rate-limiting (`core/renderer.cpp`, `core/log.cpp`)
 
+- **Vulkan-first renderer selection (`renderer_create()`):** when `WLR_RENDERER`
+  is unset and `WLR_RENDERER_FORCE_SOFTWARE` is not `1`, Biome tries
+  `wlr_vk_renderer_create_with_drm_fd()` first (using `WLR_RENDER_DRM_DEVICE`,
+  else `wlr_backend_get_drm_fd()`, else the first DRM render node when the
+  backend supports `WLR_BUFFER_CAP_DMABUF`, honoring `WLR_RENDER_NO_EXPLICIT_SYNC=1`)
+  and pairs it with `wlr_allocator_autocreate()`. If Vulkan or its allocator
+  fails (e.g. GPUs/VMs without a matching Vulkan ICD), it falls back to
+  `wlr_renderer_autocreate()`. Both startup and GPU reset recovery share this
+  path, so recovery stays on Vulkan.
+- **Vulkan invariants:** `wlr_vk_renderer` rejects implicit modifiers
+  (`DRM_FORMAT_MOD_INVALID`), so `desktop/layer_shell_fade.cpp` allocates
+  scanout fade swapchains and frozen textures from explicit renderer/display
+  format-modifier sets (`DRM_FORMAT_MOD_INVALID` only as last resort for
+  pixman/SHM). In wlroots 0.20.2, `vulkan_sync_render_pass_release()`
+  dereferences `texture->buffer` (NULL) when a non-dmabuf texture carries a
+  `wait_timeline` in a pass without `signal_timeline` (headless, window
+  capture, fade passes); `core/commit_fence.cpp` clears `acquire_timeline` on
+  `surface.commit` for non-dmabuf buffers after gating has already completed.
+
 `renderer_recovery_init()` listens on `renderer->events.lost` and defers
 recovery to an idle callback (the signal fires mid-pass inside the dead
 renderer). On recovery, Biome creates a fresh renderer and allocator (retrying

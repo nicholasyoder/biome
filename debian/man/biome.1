@@ -49,6 +49,15 @@ Print usage and exit.
 Set to
 .B 1
 to log at debug level instead of info. Useful when reporting a bug.
+.TP
+.B WLR_RENDERER
+Biome prefers wlroots' Vulkan renderer by default, falling back automatically
+to GLES2 or pixman when unavailable. Set to
+.BR gles2 ,
+.BR vulkan ,
+or
+.B pixman
+to force a specific renderer.
 .SH FILES
 .I /etc/biome/conf.d/*.conf
 .RS

@@ -26,6 +26,7 @@ struct TrackedSurface {
     wl_event_loop *loop = nullptr;
     wlr_surface *surface = nullptr;
     wl_listener client_commit = {};
+    wl_listener commit = {};
     wl_listener destroy = {};
     wl_list pending_waits = {}; // PendingFenceWait::link
     int pending_wait_count = 0;
@@ -61,6 +62,7 @@ void destroy_tracked_surface(TrackedSurface *tracked) {
         free(wait);
     }
     wl_list_remove(&tracked->client_commit.link);
+    wl_list_remove(&tracked->commit.link);
     wl_list_remove(&tracked->destroy.link);
     wl_list_remove(&tracked->link);
     free(tracked);
@@ -126,6 +128,28 @@ void handle_client_commit(wl_listener *listener, void *data) {
     tracked->pending_wait_count++;
 }
 
+void handle_surface_commit(wl_listener *listener, void *data) {
+    (void)data;
+    TrackedSurface *tracked = wl_container_of(listener, tracked, commit);
+    wlr_surface *surface = tracked->surface;
+    if (surface->buffer == nullptr) {
+        return;
+    }
+    wlr_dmabuf_attributes dmabuf = {};
+    if (wlr_buffer_get_dmabuf(&surface->buffer->base, &dmabuf)) {
+        return;
+    }
+    // Work around a wlroots 0.20.2 Vulkan crash: non-dmabuf textures with a
+    // wait_timeline crash vulkan_sync_render_pass_release() (NULL buffer) when
+    // signal_timeline is NULL (headless, window capture, fade passes).
+    auto *sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+    if (sync != nullptr && sync->acquire_timeline != nullptr) {
+        wlr_drm_syncobj_timeline_unref(sync->acquire_timeline);
+        sync->acquire_timeline = nullptr;
+        sync->acquire_point = 0;
+    }
+}
+
 void handle_surface_destroy(wl_listener *listener, void *data) {
     (void)data;
     TrackedSurface *tracked = wl_container_of(listener, tracked, destroy);
@@ -146,6 +170,8 @@ void handle_new_surface(wl_listener *listener, void *data) {
 
     tracked->client_commit.notify = handle_client_commit;
     wl_signal_add(&surface->events.client_commit, &tracked->client_commit);
+    tracked->commit.notify = handle_surface_commit;
+    wl_signal_add(&surface->events.commit, &tracked->commit);
     tracked->destroy.notify = handle_surface_destroy;
     wl_signal_add(&surface->events.destroy, &tracked->destroy);
 
