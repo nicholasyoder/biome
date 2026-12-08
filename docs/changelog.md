@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Prefer wlroots' Vulkan renderer by default (with automatic fallback to GLES2/pixman and `WLR_RENDERER` override support), enabling hardware color transforms and shader gamma fallback
   - Add per-output late-latching frame pacing (cutting input-to-photon latency and keeping mixed-refresh monitors smooth) and explicit-sync commit fence gating so a slow GPU app cannot stall the cursor or other windows
   - Add supervised crash recovery (`biome --supervise`), keeping the Wayland socket open so Qt clients reconnect across compositor restarts, preserving session lock state fail-closed, and capping crash loops
 

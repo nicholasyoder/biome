@@ -41,11 +41,6 @@ session logs or design discussion.
 
 ## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
 
-- **Prefer wlroots' built-in Vulkan renderer (`wlr_vk_renderer`).** Try
-  `wlr_vk_renderer` first (falling back to `wlr_renderer_autocreate()` /
-  GLES2/pixman unless `WLR_RENDERER` is set). Unlocks hardware input/output
-  color transforms and `wlr_scene` shader gamma fallback without maintaining
-  a custom renderer; validate across AMD, Intel, NVIDIA, and VMs.
 - **Variable Refresh Rate (VRR / adaptive sync).** Auto-enable adaptive sync
   when a visible fullscreen toplevel sits on an output (caching unsupported
   outputs so they aren't re-tested every frame), plus `OutputConfig`

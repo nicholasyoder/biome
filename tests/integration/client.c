@@ -4,6 +4,7 @@
 //   win <title> [remap|ssd|inhibit]  map an xdg toplevel (unmap/remap, SSD, or
 //                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor)
 //   panel                 exclusive-zone layer surface on every output
+//   overlay-dim           full-output overlay layer surface (namespace "overlay-dim")
 //   lock [drag-on-click]  lock; a lock surface per output; SIGUSR1 unlocks; logs enter/key
 //   layer <top|overlay> <exclusive|none>  layer surface on every output; logs enter/key
 //   capture               drive ext-image-copy-capture on first foreign toplevel via stdin
@@ -333,6 +334,16 @@ static void setup_output(struct output *o) {
                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
         zwlr_layer_surface_v1_set_size(l, 0, 30);
         zwlr_layer_surface_v1_set_exclusive_zone(l, 30);
+        zwlr_layer_surface_v1_add_listener(l, &layer_listener, o->surface);
+        wl_surface_commit(o->surface);
+    } else if (!strcmp(mode, "overlay-dim")) {
+        o->surface = wl_compositor_create_surface(compositor);
+        struct zwlr_layer_surface_v1 *l = zwlr_layer_shell_v1_get_layer_surface(
+            layer_shell, o->surface, o->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "overlay-dim");
+        zwlr_layer_surface_v1_set_anchor(l, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_size(l, 0, 0);
+        zwlr_layer_surface_v1_set_exclusive_zone(l, -1);
         zwlr_layer_surface_v1_add_listener(l, &layer_listener, o->surface);
         wl_surface_commit(o->surface);
     } else if (!strcmp(mode, "layer")) {

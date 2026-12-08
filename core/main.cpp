@@ -386,10 +386,9 @@ int main(int argc, char *argv[]) {
         return fail_early();
     }
 
-    // Pixman, GLES2, or Vulkan, per WLR_RENDERER or autodetection.
-    server.renderer = wlr_renderer_autocreate(server.backend);
-    if (server.renderer == nullptr) {
-        wlr_log(WLR_ERROR, "failed to create wlr_renderer");
+    // Prefer Vulkan when WLR_RENDERER is unset, falling back to wlr_renderer_autocreate().
+    if (!renderer_create(server.backend, &server.renderer, &server.allocator)) {
+        wlr_log(WLR_ERROR, "failed to create wlr_renderer/wlr_allocator");
         return fail_early();
     }
 
@@ -418,13 +417,6 @@ int main(int argc, char *argv[]) {
         if (server.syncobj_manager != nullptr) {
             wlr_log(WLR_INFO, "Explicit sync (linux-drm-syncobj-v1) enabled");
         }
-    }
-
-    // The bridge between renderer and backend, handling buffer creation.
-    server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
-    if (server.allocator == nullptr) {
-        wlr_log(WLR_ERROR, "failed to create wlr_allocator");
-        return fail_early();
     }
 
     // compositor: lets clients allocate surfaces. subcompositor: assigns the

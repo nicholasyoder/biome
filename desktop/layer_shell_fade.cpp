@@ -23,25 +23,35 @@
 static wlr_swapchain *create_scanout_swapchain(BiomeServer *server, BiomeOutput *output, int width, int height) {
     const wlr_drm_format_set *display_formats =
         wlr_output_get_primary_formats(output->wlr, server->allocator->buffer_caps);
-    const wlr_drm_format *format =
-        display_formats != nullptr ? wlr_drm_format_set_get(display_formats, DRM_FORMAT_XRGB8888) : nullptr;
+    const wlr_drm_format_set *renderer_formats =
+        wlr_renderer_get_texture_formats(server->renderer, server->allocator->buffer_caps);
+
+    wlr_drm_format_set usable = {};
+    const wlr_drm_format *format = nullptr;
+    if (display_formats != nullptr && renderer_formats != nullptr &&
+        wlr_drm_format_set_intersect(&usable, display_formats, renderer_formats)) {
+        format = wlr_drm_format_set_get(&usable, DRM_FORMAT_XRGB8888);
+    }
+    if (format == nullptr || format->len == 0) {
+        format = display_formats != nullptr
+            ? wlr_drm_format_set_get(display_formats, DRM_FORMAT_XRGB8888) : nullptr;
+    }
+    if (format == nullptr || format->len == 0) {
+        format = renderer_formats != nullptr
+            ? wlr_drm_format_set_get(renderer_formats, DRM_FORMAT_XRGB8888) : nullptr;
+    }
 
     wlr_drm_format_set fallback_set = {};
     if (format == nullptr || format->len == 0) {
-        // No constraint advertised, or the primary plane doesn't list
-        // XRGB8888 explicitly - DRM_FORMAT_MOD_INVALID is the universal
-        // implicit-modifier fallback every allocator must recognize
-        // (wlr_allocator_create_buffer()'s own doc comment).
         wlr_drm_format_set_add(&fallback_set, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_INVALID);
         format = wlr_drm_format_set_get(&fallback_set, DRM_FORMAT_XRGB8888);
     }
 
-    // wlr_swapchain_create() copies the format it's given, so fallback_set
-    // can be torn down immediately after - the swapchain owns its own copy.
     wlr_swapchain *swapchain = (format != nullptr && format->len > 0)
         ? wlr_swapchain_create(server->allocator, width, height, format)
         : nullptr;
     wlr_drm_format_set_finish(&fallback_set);
+    wlr_drm_format_set_finish(&usable);
     return swapchain;
 }
 
@@ -93,10 +103,17 @@ static wlr_texture *capture_frozen_client_texture(BiomeServer *server, wlr_surfa
         return nullptr;
     }
 
+    // Prefer the renderer's explicit modifiers (wlr_vk_renderer rejects MOD_INVALID).
+    const wlr_drm_format_set *renderer_formats =
+        wlr_renderer_get_texture_formats(server->renderer, server->allocator->buffer_caps);
+    const wlr_drm_format *format =
+        renderer_formats != nullptr ? wlr_drm_format_set_get(renderer_formats, DRM_FORMAT_ARGB8888) : nullptr;
     wlr_drm_format_set argb_formats = {};
-    wlr_drm_format_set_add(&argb_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_INVALID);
-    const wlr_drm_format *format = wlr_drm_format_set_get(&argb_formats, DRM_FORMAT_ARGB8888);
-    wlr_buffer *copy_buffer = format != nullptr
+    if (format == nullptr || format->len == 0) {
+        wlr_drm_format_set_add(&argb_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_INVALID);
+        format = wlr_drm_format_set_get(&argb_formats, DRM_FORMAT_ARGB8888);
+    }
+    wlr_buffer *copy_buffer = (format != nullptr && format->len > 0)
         ? wlr_allocator_create_buffer(server->allocator, width, height, format) : nullptr;
     wlr_drm_format_set_finish(&argb_formats);
     if (copy_buffer == nullptr) {
