@@ -478,6 +478,11 @@ struct BiomeOutput {
     int layout_x = 0;
     int layout_y = 0;
 
+    // Explicit wlr-output-management-v1 / config VRR preference (false = auto on fullscreen);
+    // adaptive_sync_failed caches a rejected enable for the current mode.
+    bool adaptive_sync_requested = false;
+    bool adaptive_sync_failed = false;
+
     // Session lock (desktop/session_lock.cpp), created for every output so one
     // hotplugged mid-lock is blanked from its first frame. lock_rect is the
     // opaque backstop under the client's lock surface.

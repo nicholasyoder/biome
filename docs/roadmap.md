@@ -41,10 +41,6 @@ session logs or design discussion.
 
 ## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
 
-- **Variable Refresh Rate (VRR / adaptive sync).** Auto-enable adaptive sync
-  when a visible fullscreen toplevel sits on an output (caching unsupported
-  outputs so they aren't re-tested every frame), plus `OutputConfig`
-  persistence for `wlr-output-management-v1` adaptive-sync requests.
 - **Automatic EDID-DPI default scaling.** Pick a 25%-step default scale in
   `[1.0, 3.0]` on first connect of an unconfigured HiDPI output (96 DPI
   external / 105.6 DPI internal, with diagonal and aspect-ratio sanity guards

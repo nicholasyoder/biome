@@ -259,27 +259,66 @@ void output_reset_all_render_timers(BiomeServer *server) {
     }
 }
 
-// True if a visible fullscreen window on this output asked for async presentation.
-static bool output_wants_tearing(BiomeOutput *output) {
+static bool toplevel_is_visible_fullscreen_on(BiomeToplevel *t, BiomeOutput *output) {
     BiomeServer *server = output->server;
+    return !server->session_locked && toplevel_surface(t) != nullptr && t->fullscreen &&
+        !t->reposition_pending && t->scene_tree->node.enabled &&
+        t->scene_tree->node.parent == server->layers.fullscreen &&
+        toplevel_content_output(t) == output->wlr;
+}
+
+static bool output_has_visible_fullscreen(BiomeOutput *output) {
+    BiomeServer *server = output->server;
+    if (server->session_locked) {
+        return false;
+    }
     BiomeToplevel *t;
     wl_list_for_each(t, &server->toplevels, link) {
-        wlr_surface *surface = toplevel_surface(t);
-        if (surface != nullptr && t->fullscreen && t->scene_tree->node.enabled
-                && t->scene_tree->node.parent == server->layers.fullscreen
-                && toplevel_content_output(t) == output->wlr
-                && wlr_tearing_control_manager_v1_surface_hint_from_surface(server->output_events.tearing, surface)
-                    == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC) {
+        if (toplevel_is_visible_fullscreen_on(t, output)) {
             return true;
         }
     }
     return false;
 }
 
+// True if a visible fullscreen window on this output asked for async presentation.
+static bool output_wants_tearing(BiomeOutput *output) {
+    BiomeServer *server = output->server;
+    if (server->session_locked) {
+        return false;
+    }
+    BiomeToplevel *t;
+    wl_list_for_each(t, &server->toplevels, link) {
+        if (toplevel_is_visible_fullscreen_on(t, output) &&
+            wlr_tearing_control_manager_v1_surface_hint_from_surface(
+                server->output_events.tearing, toplevel_surface(t)) ==
+                WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool output_wants_adaptive_sync(BiomeOutput *output) {
+    return output->adaptive_sync_requested || output_has_visible_fullscreen(output);
+}
+
+static bool output_can_change_adaptive_sync(BiomeOutput *output, bool want_vrr) {
+    if (!output->wlr->adaptive_sync_supported) {
+        return false;
+    }
+    const bool current_vrr =
+        output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    if (want_vrr == current_vrr) {
+        return false;
+    }
+    return !want_vrr || !output->adaptive_sync_failed;
+}
+
 // Builds and commits the scene only when wlr_scene_output_needs_frame() is true,
 // avoiding bufferless DRM commits that stall mixed-refresh multi-monitor setups.
 static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_output,
-                                bool want_tearing, bool *tearing_used) {
+                                bool want_vrr, bool want_tearing, bool *tearing_used) {
     *tearing_used = false;
     if (!wlr_scene_output_needs_frame(scene_output)) {
         return false;
@@ -291,6 +330,20 @@ static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_out
     output->scene_timer_valid = false;
     bool committed = wlr_scene_output_build_state(scene_output, &state, &options);
     if (committed) {
+        // Test VRR before tearing: DRM rejects async page-flips on the same
+        // commit as a CRTC property change, so tearing yields on the transition frame.
+        if (output_can_change_adaptive_sync(output, want_vrr)) {
+            wlr_output_state_set_adaptive_sync_enabled(&state, want_vrr);
+            if (!wlr_output_test_state(output->wlr, &state)) {
+                state.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+                state.adaptive_sync_enabled = false;
+                if (want_vrr) {
+                    output->adaptive_sync_failed = true;
+                    wlr_log(WLR_INFO, "output %s: adaptive sync rejected, caching as unsupported",
+                            output->wlr->name);
+                }
+            }
+        }
         if (want_tearing) {
             state.tearing_page_flip = true;
             if (!wlr_output_test_state(output->wlr, &state)) {
@@ -332,10 +385,16 @@ static void output_commit_frame(BiomeOutput *output, bool used_late_latch,
     const bool still_fading = update_layer_surface_fades(output, &sample_ts);
     idle_update_inhibited(server);
 
-    const bool vrr_active = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    const bool was_vrr = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    const bool want_vrr = output_wants_adaptive_sync(output);
     const bool want_tearing = output_wants_tearing(output);
     bool tearing_used = false;
-    const bool rendered = output_commit_scene(output, scene_output, want_tearing, &tearing_used);
+    const bool rendered = output_commit_scene(output, scene_output, want_vrr, want_tearing, &tearing_used);
+    const bool is_vrr = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    if (was_vrr != is_vrr) {
+        wlr_log(WLR_DEBUG, "output %s: adaptive sync %s", output->wlr->name,
+                is_vrr ? "enabled" : "disabled");
+    }
 
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -344,7 +403,7 @@ static void output_commit_frame(BiomeOutput *output, bool used_late_latch,
         frame_clock_on_commit(&output->frame_clock, output->wlr->commit_seq,
                               commit_start_ns, commit_end_ns,
                               commit_deadline_ns, predicted_present_ns,
-                              used_late_latch, tearing_used || vrr_active);
+                              used_late_latch, tearing_used || was_vrr || is_vrr);
     }
 
     wlr_scene_output_send_frame_done(scene_output, &now);
@@ -443,8 +502,10 @@ static void output_frame(wl_listener *listener, void *data) {
     }
 
     const bool vrr_active = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    const bool want_vrr = output_wants_adaptive_sync(output);
+    const bool vrr_enabling = want_vrr && output_can_change_adaptive_sync(output, true);
     const bool want_tearing = output_wants_tearing(output);
-    const bool bypass = want_tearing || vrr_active || lock_frame_needed;
+    const bool bypass = want_tearing || vrr_active || vrr_enabling || lock_frame_needed;
 
     if (output->frame_timer_armed) {
         if (!bypass) {
@@ -468,6 +529,7 @@ static void output_request_state(wl_listener *listener, void *data) {
     BiomeOutput *output = wl_container_of(listener, output, request_state);
     auto *event = static_cast<const wlr_output_event_request_state *>(data);
     wlr_output_commit_state(output->wlr, event->state);
+    output->adaptive_sync_failed = false;
 
     output_sync_geometry(output);
     output_layout_changed_by_hardware(output->server);
@@ -559,6 +621,7 @@ void output_set_enabled(BiomeOutput *output, bool enabled, std::optional<std::pa
             gamma_reapply(server, output->wlr);
         }
         output->disabled = false;
+        output->adaptive_sync_failed = false;
     } else {
         output_reset_frame_pacing(output);
         // Scene output and layout entry go first, so nothing below (layer close, relocation,
@@ -618,6 +681,30 @@ static wlr_output_mode *default_mode(wlr_output *wlr_output) {
     return best;
 }
 
+static bool commit_initial_state(wlr_output *wlr_output, wlr_output_state *state,
+                                 bool want_vrr, bool *vrr_enabled, bool *vrr_failed) {
+    *vrr_enabled = false;
+    *vrr_failed = false;
+    if (want_vrr && wlr_output->adaptive_sync_supported) {
+        wlr_output_state_set_adaptive_sync_enabled(state, true);
+        if (wlr_output_commit_state(wlr_output, state)) {
+            *vrr_enabled = true;
+            return true;
+        }
+        // Retry the same mode without VRR before blaming the mode.
+        state->committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+        state->adaptive_sync_enabled = false;
+        if (wlr_output_commit_state(wlr_output, state)) {
+            wlr_log(WLR_INFO, "output %s: configured adaptive_sync rejected for mode, disabling",
+                    wlr_output->name);
+            *vrr_failed = true;
+            return true;
+        }
+        return false;
+    }
+    return wlr_output_commit_state(wlr_output, state);
+}
+
 static void server_new_output(wl_listener *listener, void *data) {
     BiomeServer *server = biome_server_from(listener, BiomeOutputEvents, new_output);
     auto *wlr_output = static_cast<struct wlr_output *>(data);
@@ -631,9 +718,14 @@ static void server_new_output(wl_listener *listener, void *data) {
             cfg = it->second;
         }
     }
-    wlr_log(WLR_INFO, "output %s connected: enabled=%d scale=%.2f pos=%s%d,%d", wlr_output->name, cfg.enabled,
-            cfg.scale, cfg.position ? "" : "auto ", cfg.position ? cfg.position->first : 0,
+    wlr_log(WLR_INFO, "output %s connected: enabled=%d scale=%.2f adaptive_sync=%d pos=%s%d,%d",
+            wlr_output->name, cfg.enabled, cfg.scale, cfg.adaptive_sync,
+            cfg.position ? "" : "auto ", cfg.position ? cfg.position->first : 0,
             cfg.position ? cfg.position->second : 0);
+    if (cfg.adaptive_sync && !wlr_output->adaptive_sync_supported) {
+        wlr_log(WLR_INFO, "output %s: configured adaptive_sync not supported by output",
+                wlr_output->name);
+    }
 
     wlr_output_state state;
     wlr_output_state_init(&state);
@@ -676,7 +768,9 @@ static void server_new_output(wl_listener *listener, void *data) {
     wlr_output_state_set_scale(&state, static_cast<float>(cfg.scale));
     wlr_output_state_set_transform(&state, cfg.transform);
 
-    bool modeset_ok = wlr_output_commit_state(wlr_output, &state);
+    bool vrr_enabled = false;
+    bool vrr_failed = false;
+    bool modeset_ok = commit_initial_state(wlr_output, &state, cfg.adaptive_sync, &vrr_enabled, &vrr_failed);
     wlr_output_state_finish(&state);
     if (!modeset_ok && can_retry) {
         wlr_log(WLR_ERROR, "output %s: modeset failed, retrying with preferred mode", wlr_output->name);
@@ -688,7 +782,7 @@ static void server_new_output(wl_listener *listener, void *data) {
         }
         wlr_output_state_set_scale(&retry, static_cast<float>(cfg.scale));
         wlr_output_state_set_transform(&retry, cfg.transform);
-        modeset_ok = wlr_output_commit_state(wlr_output, &retry);
+        modeset_ok = commit_initial_state(wlr_output, &retry, cfg.adaptive_sync, &vrr_enabled, &vrr_failed);
         wlr_output_state_finish(&retry);
     }
     if (modeset_ok) {
@@ -759,7 +853,9 @@ static void server_new_output(wl_listener *listener, void *data) {
     // that toplevel placement (desktop/toplevel.cpp) could target.
     output->disabled = !cfg.enabled || !modeset_ok;
     output->powered_off = reconnected_off;
+    output->adaptive_sync_requested = vrr_enabled;
     output_set_enabled(output, cfg.enabled && modeset_ok, cfg.position);
+    output->adaptive_sync_failed = vrr_failed;
     // Can move already-present outputs (restoring the last live layout), hence the settle.
     output_layout_changed_by_hardware(server, output->disabled ? nullptr : wlr_output);
 }

@@ -164,6 +164,145 @@ struct wlr_renderer *wlr_renderer_autocreate(struct wlr_backend *backend) {
     return r;
 }
 
+static int shim_vrr_mode(const char *name) {
+    if (!name || !name[0]) {
+        return 0;
+    }
+    const char *spec = getenv("BIOME_SHIM_VRR_MODE");
+    if (!spec || !spec[0]) {
+        return 0;
+    }
+    const size_t name_len = strlen(name);
+    const char *p = spec;
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        const size_t entry_len = comma ? (size_t)(comma - p) : strlen(p);
+        if (entry_len > name_len + 1 && strncmp(p, name, name_len) == 0 && p[name_len] == '=') {
+            const char *val = p + name_len + 1;
+            const size_t val_len = entry_len - (name_len + 1);
+            if (val_len == 2 && strncmp(val, "ok", 2) == 0) {
+                return 1;
+            }
+            if (val_len == 6 && strncmp(val, "reject", 6) == 0) {
+                return 2;
+            }
+            return 0;
+        }
+        if (!comma) {
+            break;
+        }
+        p = comma + 1;
+    }
+    return 0;
+}
+
+bool wlr_output_init_render(struct wlr_output *output, struct wlr_allocator *allocator,
+                            struct wlr_renderer *renderer) {
+    bool (*real)(struct wlr_output *, struct wlr_allocator *, struct wlr_renderer *) =
+        dlsym(RTLD_NEXT, "wlr_output_init_render");
+    bool ok = real(output, allocator, renderer);
+    if (ok && shim_vrr_mode(output->name) != 0) {
+        output->adaptive_sync_supported = true;
+    }
+    return ok;
+}
+
+bool wlr_output_test_state(struct wlr_output *output, const struct wlr_output_state *state) {
+    bool (*real)(struct wlr_output *, const struct wlr_output_state *) =
+        dlsym(RTLD_NEXT, "wlr_output_test_state");
+    const int mode = shim_vrr_mode(output->name);
+    if (mode != 0 && (state->committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)) {
+        if (mode == 2 && state->adaptive_sync_enabled) {
+            fprintf(stderr, "SHIM: vrr-reject %s test\n", output->name);
+            return false;
+        }
+        struct wlr_output_state copy = *state;
+        copy.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+        return real(output, &copy);
+    }
+    return real(output, state);
+}
+
+bool wlr_output_commit_state(struct wlr_output *output, const struct wlr_output_state *state) {
+    bool (*real)(struct wlr_output *, const struct wlr_output_state *) =
+        dlsym(RTLD_NEXT, "wlr_output_commit_state");
+    const int mode = shim_vrr_mode(output->name);
+    if (mode != 0 && (state->committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)) {
+        if (mode == 2 && state->adaptive_sync_enabled) {
+            fprintf(stderr, "SHIM: vrr-reject %s commit\n", output->name);
+            return false;
+        }
+        struct wlr_output_state copy = *state;
+        copy.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+        bool ok = real(output, &copy);
+        if (ok) {
+            enum wlr_output_adaptive_sync_status next = state->adaptive_sync_enabled
+                ? WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED : WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED;
+            if (output->adaptive_sync_status != next) {
+                output->adaptive_sync_status = next;
+                fprintf(stderr, "SHIM: vrr-commit %s %s\n", output->name,
+                        state->adaptive_sync_enabled ? "enabled" : "disabled");
+            }
+        }
+        return ok;
+    }
+    return real(output, state);
+}
+
+static bool shim_backend_op(struct wlr_backend *backend,
+                            const struct wlr_backend_output_state *states, size_t states_len,
+                            bool commit) {
+    bool (*real)(struct wlr_backend *, const struct wlr_backend_output_state *, size_t) =
+        dlsym(RTLD_NEXT, commit ? "wlr_backend_commit" : "wlr_backend_test");
+    if (states_len == 0) {
+        return real(backend, states, states_len);
+    }
+    struct wlr_backend_output_state *copy = calloc(states_len, sizeof(*copy));
+    if (!copy) {
+        return false;
+    }
+    for (size_t i = 0; i < states_len; i++) {
+        copy[i] = states[i];
+        const int mode = shim_vrr_mode(states[i].output->name);
+        if (mode != 0 && (states[i].base.committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)) {
+            if (mode == 2 && states[i].base.adaptive_sync_enabled) {
+                fprintf(stderr, "SHIM: vrr-reject %s %s\n", states[i].output->name,
+                        commit ? "backend-commit" : "backend-test");
+                free(copy);
+                return false;
+            }
+            copy[i].base.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+        }
+    }
+    bool ok = real(backend, copy, states_len);
+    if (ok && commit) {
+        for (size_t i = 0; i < states_len; i++) {
+            const int mode = shim_vrr_mode(states[i].output->name);
+            if (mode != 0 && (states[i].base.committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)) {
+                enum wlr_output_adaptive_sync_status next = states[i].base.adaptive_sync_enabled
+                    ? WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED : WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED;
+                if (states[i].output->adaptive_sync_status != next) {
+                    states[i].output->adaptive_sync_status = next;
+                    fprintf(stderr, "SHIM: vrr-commit %s %s\n", states[i].output->name,
+                            states[i].base.adaptive_sync_enabled ? "enabled" : "disabled");
+                }
+            }
+        }
+    }
+    free(copy);
+    return ok;
+}
+
+bool wlr_backend_test(struct wlr_backend *backend,
+                      const struct wlr_backend_output_state *states, size_t states_len) {
+    return shim_backend_op(backend, states, states_len, false);
+}
+
+bool wlr_backend_commit(struct wlr_backend *backend,
+                        const struct wlr_backend_output_state *states, size_t states_len) {
+    return shim_backend_op(backend, states, states_len, true);
+}
+
 struct wl_display *wl_display_create(void) {
     struct wl_display *(*real)(void) = dlsym(RTLD_NEXT, "wl_display_create");
     display = real();

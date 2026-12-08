@@ -36,7 +36,8 @@ bool same(const OutputConfig &a, const OutputConfig &b) {
         (!a.mode || (a.mode->width == b.mode->width && a.mode->height == b.mode->height &&
                      a.mode->refresh_mhz == b.mode->refresh_mhz));
     return a.enabled == b.enabled && mode_same && static_cast<float>(a.scale) == static_cast<float>(b.scale) &&
-        a.position == b.position && a.transform == b.transform && a.rgb_range == b.rgb_range;
+        a.position == b.position && a.transform == b.transform && a.rgb_range == b.rgb_range &&
+        a.adaptive_sync == b.adaptive_sync;
 }
 
 } // namespace
@@ -46,13 +47,15 @@ int main() {
     QTemporaryDir home;
     setenv("XDG_CONFIG_HOME", home.path().toLocal8Bit().constData(), 1);
 
+    OutputConfig vrr_enabled = config({3840, 2160, 59997}, 1.5f, WL_OUTPUT_TRANSFORM_90, 0, 0);
+    vrr_enabled.adaptive_sync = true;
     OutputConfig disabled = config({1920, 1080, 60000}, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0);
     disabled.enabled = false;
     disabled.rgb_range = OutputConfig::RgbRange::Limited;
     OutputConfig never_placed; // no mode/position: those keys stay unwritten
     never_placed.enabled = false;
     const std::vector<std::pair<std::string, OutputConfig>> saved = {
-        {"DP-1", config({3840, 2160, 59997}, 1.5f, WL_OUTPUT_TRANSFORM_90, 0, 0)},
+        {"DP-1", vrr_enabled},
         {"DP-2", config({2560, 1440, 144000}, 1.00390625f, WL_OUTPUT_TRANSFORM_FLIPPED_270, 1440, -200)},
         {"HDMI-A-1", config({1280, 720, 0}, 4.0f / 3.0f, WL_OUTPUT_TRANSFORM_180, 3990, 0)},
         {"WL-1", disabled},
@@ -85,11 +88,14 @@ int main() {
     const QString bad_ini = home.filePath(QStringLiteral("bad.conf"));
     QFile f(bad_ini);
     expect(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "open bad.conf");
-    f.write("[Outputs]\nDP-9\\scale=nan\nDP-10\\scale=inf\n");
+    f.write("[Outputs]\nDP-9\\scale=nan\nDP-10\\scale=inf\nDP-11\\adaptive_sync=true\nDP-12\\adaptive_sync=bogus\n");
     f.close();
     const auto bad = load_output_configs(load_biome_config_file(bad_ini));
-    expect(bad.count("DP-9") == 1 && bad.at("DP-9").scale == 1.0, "nan scale falls back to 1.0");
+    expect(bad.count("DP-9") == 1 && bad.at("DP-9").scale == 1.0 && !bad.at("DP-9").adaptive_sync,
+           "nan scale falls back to 1.0 and default adaptive_sync is false");
     expect(bad.count("DP-10") == 1 && bad.at("DP-10").scale == 1.0, "inf scale falls back to 1.0");
+    expect(bad.count("DP-11") == 1 && bad.at("DP-11").adaptive_sync, "adaptive_sync=true parses true");
+    expect(bad.count("DP-12") == 1 && !bad.at("DP-12").adaptive_sync, "malformed adaptive_sync falls back to false");
 
     if (failures != 0) {
         return EXIT_FAILURE;
