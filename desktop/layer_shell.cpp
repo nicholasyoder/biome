@@ -524,7 +524,34 @@ static void handle_new_layer_surface(wl_listener *listener, void *data) {
     // which configures it; arranging now only re-sent configures to others.
 }
 
-bool update_layer_surface_fades(BiomeOutput *output) {
+bool layer_shell_has_active_fades(BiomeOutput *output) {
+    if (output->fade_warmup_ticks > 0) {
+        return true;
+    }
+    BiomeServer *server = output->server;
+    BiomeLayerSurface *wrapper;
+    wl_list_for_each(wrapper, &server->layer.surfaces, link) {
+        if (wrapper->output == output && wrapper->fading_in) {
+            return true;
+        }
+    }
+    BiomeFadingOutSurface *fading;
+    wl_list_for_each(fading, &server->layer.fading_out, link) {
+        if (fading->output == output) {
+            return true;
+        }
+    }
+    BiomeScanoutFade *scanout_fade;
+    wl_list_for_each(scanout_fade, &server->layer.scanout_fading, link) {
+        if (scanout_fade->output == output &&
+            (scanout_fade->phase == ScanoutFadePhase::Out || !scanout_fade->fade_in_done)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool update_layer_surface_fades(BiomeOutput *output, const timespec *sample_time) {
     bool still_animating = false;
     BiomeServer *server = output->server;
 
@@ -534,8 +561,19 @@ bool update_layer_surface_fades(BiomeOutput *output) {
     timespec now = {};
     if (warming_up) {
         output->fade_warmup_ticks--;
+    } else if (sample_time != nullptr) {
+        now = *sample_time;
     } else {
         clock_gettime(CLOCK_MONOTONIC, &now);
+    }
+
+    timespec eval_time = now;
+    if (warming_up) {
+        if (sample_time != nullptr) {
+            eval_time = *sample_time;
+        } else {
+            clock_gettime(CLOCK_MONOTONIC, &eval_time);
+        }
     }
 
     BiomeLayerSurface *wrapper;
@@ -550,7 +588,7 @@ bool update_layer_surface_fades(BiomeOutput *output) {
             }
             wrapper->fade_start = now;
         }
-        float fraction = elapsed_fraction(wrapper->fade_start, kFadeDurationMs);
+        float fraction = elapsed_fraction_at(wrapper->fade_start, eval_time, kFadeDurationMs);
         set_tree_opacity(wrapper->scene_layer_surface->tree, fraction);
         if (fraction >= 1.0f) {
             wrapper->fading_in = false;
@@ -564,7 +602,7 @@ bool update_layer_surface_fades(BiomeOutput *output) {
         if (fading->output != output) {
             continue;
         }
-        float fraction = elapsed_fraction(fading->fade_start, kFadeDurationMs);
+        float fraction = elapsed_fraction_at(fading->fade_start, eval_time, kFadeDurationMs);
         set_tree_opacity(fading->tree, fading->fade_from * (1.0f - fraction));
         if (fraction >= 1.0f) {
             wlr_scene_node_destroy(&fading->tree->node);
@@ -580,6 +618,9 @@ bool update_layer_surface_fades(BiomeOutput *output) {
         if (scanout_fade->output != output) {
             continue;
         }
+        if (scanout_fade->phase == ScanoutFadePhase::In && scanout_fade->fade_in_done) {
+            continue;
+        }
 
         if (scanout_fade->phase == ScanoutFadePhase::In && !fade_started(scanout_fade->fade_start)) {
             if (warming_up) {
@@ -590,7 +631,7 @@ bool update_layer_surface_fades(BiomeOutput *output) {
             scanout_fade->fade_start = now;
         }
 
-        float fraction = elapsed_fraction(scanout_fade->fade_start, kFadeDurationMs);
+        float fraction = elapsed_fraction_at(scanout_fade->fade_start, eval_time, kFadeDurationMs);
         float effective = scanout_fade->phase == ScanoutFadePhase::In
             ? fraction
             : scanout_fade->fade_from * (1.0f - fraction);
@@ -599,9 +640,10 @@ bool update_layer_surface_fades(BiomeOutput *output) {
         if (fraction >= 1.0f) {
             if (scanout_fade->phase == ScanoutFadePhase::Out) {
                 scanout_fade_destroy(scanout_fade);
+            } else {
+                // Fade-in complete: scene_buffer keeps showing the final frame until unmap.
+                scanout_fade->fade_in_done = true;
             }
-            // else: fade-in complete - scene_buffer keeps showing the last-
-            // rendered frame with no further per-tick cost until unmapped.
         } else {
             still_animating = true;
         }

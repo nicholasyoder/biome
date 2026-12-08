@@ -4,6 +4,7 @@
 
 #include "core/cursor.h"
 #include "core/log.h"
+#include "core/output.h"
 #include "core/touch.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/foreign_toplevel.h"
@@ -72,9 +73,10 @@ void do_renderer_recreate(BiomeServer *server) {
 
     state.retry_count = 0;
 
-    // Tear down scanout fades first: their textures and swapchains belong to
+    // Tear down scanout fades and per-output render timers before destroying
     // the old renderer/allocator.
     layer_shell_cancel_scanout_fades(server);
+    output_reset_all_render_timers(server);
 
     wlr_renderer *old_renderer = server->renderer;
     wlr_allocator *old_allocator = server->allocator;

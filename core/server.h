@@ -8,6 +8,7 @@
 
 #include "core/output_config.h"
 #include "core/fade_config.h"
+#include "core/frame_clock.h"
 #include "core/lock_state.h"
 #include "core/touchpad_config.h"
 #include "wlroots.hpp"
@@ -338,6 +339,14 @@ struct BiomeRenderer {
     int retry_count = 0;
 };
 
+// core/commit_fence.cpp: holds unsignaled explicit-sync commits until signaled.
+struct BiomeCommitFence {
+    BiomeServer *server = nullptr;
+    wl_listener new_surface = {};
+    wl_list tracked_surfaces = {};
+    bool active = false;
+};
+
 #define BIOME_LISTENER_STRUCT(T) \
     static_assert(std::is_standard_layout_v<T>, #T " holds listeners, so must be standard-layout")
 BIOME_LISTENER_STRUCT(BiomeXdgShell);
@@ -356,6 +365,7 @@ BIOME_LISTENER_STRUCT(BiomeActivation);
 BIOME_LISTENER_STRUCT(BiomeIdle);
 BIOME_LISTENER_STRUCT(BiomeExtWorkspace);
 BIOME_LISTENER_STRUCT(BiomeRenderer);
+BIOME_LISTENER_STRUCT(BiomeCommitFence);
 #undef BIOME_LISTENER_STRUCT
 
 struct BiomeServer {
@@ -366,6 +376,7 @@ struct BiomeServer {
     wlr_allocator *allocator = nullptr;
     wlr_compositor *compositor = nullptr;
     wlr_linux_dmabuf_v1 *linux_dmabuf = nullptr; // null if the renderer can't import dmabufs
+    wlr_linux_drm_syncobj_manager_v1 *syncobj_manager = nullptr;
     wlr_data_control_manager_v1 *wlr_data_control = nullptr;
     wlr_ext_data_control_manager_v1 *ext_data_control = nullptr;
     wlr_scene *scene = nullptr;
@@ -430,6 +441,7 @@ struct BiomeServer {
     BiomeExtWorkspace ext_workspace;
     BiomeSecurity security;
     BiomeRenderer renderer_recovery;
+    BiomeCommitFence commit_fence;
     BiomeSwitcher switcher;
     struct BiomeKeys *keys = nullptr; // core/keybindings.cpp
     struct BiomeWindowMenu *window_menu = nullptr; // desktop/window_menu.cpp
@@ -442,8 +454,19 @@ struct BiomeOutput {
     BiomeServer *server = nullptr;
     wlr_output *wlr = nullptr;
     wl_listener frame = {};
+    wl_listener present = {};
     wl_listener request_state = {};
     wl_listener destroy = {};
+
+    // Per-output late-latching frame clock (core/frame_clock.h, core/output.cpp).
+    FrameClock frame_clock = {};
+    wlr_scene_timer scene_timer = {};
+    bool scene_timer_valid = false;
+    int frame_timer_fd = -1;
+    wl_event_source *frame_timer_source = nullptr;
+    bool frame_timer_armed = false;
+    int64_t planned_commit_deadline_ns = 0;
+    int64_t planned_present_ns = 0;
 
     // Logically off (config or runtime change): not in output_layout. DPMS never re-lights it.
     bool disabled = false;

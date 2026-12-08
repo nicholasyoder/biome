@@ -38,3 +38,11 @@ void output_relayout(BiomeServer *server);
 // moves layer surfaces off disabled outputs, pulls stranded windows back
 // on-screen, and keeps the cursor inside the layout.
 void output_layout_settled(BiomeServer *server);
+
+// Disarms the late-latch timer, finishes any pending wlr_scene_timer, and
+// clears frame-clock history (called on disable and DPMS power-off).
+void output_reset_frame_pacing(BiomeOutput *output);
+
+// Finishes per-output wlr_scene_timers and disarms frame timers across all
+// outputs before destroying an old renderer during GPU reset recovery.
+void output_reset_all_render_timers(BiomeServer *server);

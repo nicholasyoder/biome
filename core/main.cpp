@@ -7,6 +7,7 @@
 
 #include "wlroots.hpp"
 
+#include "core/commit_fence.h"
 #include "core/cursor.h"
 #include "core/input.h"
 #include "core/lock_state.h"
@@ -49,6 +50,7 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <sched.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -109,6 +111,7 @@ void teardown(BiomeServer &server) {
     touch_finish(&server);
     cursor_finish(&server);
     renderer_recovery_finish(&server);
+    commit_fence_finish(&server);
     wlr_allocator_destroy(server.allocator);
     wlr_renderer_destroy(server.renderer);
     biome_log_flush_suppressed();
@@ -410,7 +413,9 @@ int main(int argc, char *argv[]) {
     // wlroots dups drm_fd and tears the manager down on display destroy.
     if (renderer_drm_fd >= 0 && server.renderer->features.timeline &&
         server.backend->features.timeline) {
-        if (wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, renderer_drm_fd) != nullptr) {
+        server.syncobj_manager =
+            wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, renderer_drm_fd);
+        if (server.syncobj_manager != nullptr) {
             wlr_log(WLR_INFO, "Explicit sync (linux-drm-syncobj-v1) enabled");
         }
     }
@@ -428,6 +433,7 @@ int main(int argc, char *argv[]) {
     // core/input.cpp). primary_selection_manager: select-to-copy /
     // middle-click-paste (see seat_request_set_primary_selection).
     server.compositor = wlr_compositor_create(server.display, 6, server.renderer);
+    commit_fence_init(&server);
     renderer_recovery_init(&server);
     wlr_subcompositor_create(server.display);
     wlr_data_device_manager_create(server.display);
@@ -552,6 +558,11 @@ int main(int argc, char *argv[]) {
         sigaction(SIGINT, &sa, nullptr);
     } else {
         wlr_log_errno(WLR_ERROR, "pipe2 failed; SIGTERM won't run teardown");
+    }
+    // Minimum timerfd coalescing slack for late-latched frame wakeups (set after
+    // forking startup_cmd so child apps keep default power-saving slack).
+    if (prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0) != 0) {
+        wlr_log_errno(WLR_DEBUG, "PR_SET_TIMERSLACK failed");
     }
     set_realtime_priority();
     notify_supervisor_ready(ready_fd,
