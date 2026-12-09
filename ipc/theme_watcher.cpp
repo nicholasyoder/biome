@@ -20,6 +20,7 @@
 #include <QIcon>
 #include <QObject>
 #include <QSettings>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -29,18 +30,23 @@ namespace {
 
 class PlatformThemeFilter : public QObject {
 public:
-    explicit PlatformThemeFilter(std::function<void()> on_theme_change)
-        : on_theme_change_(std::move(on_theme_change)) {}
+    PlatformThemeFilter(std::function<void()> on_theme_change,
+                        std::function<void()> on_font_change)
+        : on_theme_change_(std::move(on_theme_change))
+        , on_font_change_(std::move(on_font_change)) {}
 
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (event->type() == QEvent::ThemeChange && on_theme_change_) {
             on_theme_change_();
+        } else if (event->type() == QEvent::ApplicationFontChange && on_font_change_) {
+            on_font_change_();
         }
         return QObject::eventFilter(watched, event);
     }
 
 private:
     std::function<void()> on_theme_change_;
+    std::function<void()> on_font_change_;
 };
 
 } // namespace
@@ -52,6 +58,7 @@ struct BiomeThemeWatcher {
     QColor accent;
     QString icon_theme;
     QFont font;
+    bool font_reload_pending = false;
     std::unique_ptr<PathWatcher> biome_conf_watcher;
     std::unique_ptr<PathWatcher> gtk_icon_watcher;
     std::unique_ptr<PlatformThemeFilter> platform_filter;
@@ -94,6 +101,19 @@ struct BiomeThemeWatcher {
         }
     }
 
+    // Re-polish after offscreen host resolves ApplicationFontChange so QSS picks up the new font.
+    void on_platform_font_change() {
+        if (font_reload_pending) {
+            return;
+        }
+        font_reload_pending = true;
+        QTimer::singleShot(0, platform_filter.get(), [this] {
+            font_reload_pending = false;
+            font = QApplication::font();
+            reload_decoration_theme(server, dir, name, accent);
+        });
+    }
+
     void reload_gtk_icons() {
         if (apply_gtk_fallback_icon_theme()) {
             icon_theme = QIcon::themeName();
@@ -119,7 +139,9 @@ void theme_watcher_init(BiomeServer *server) {
     user.setFallbacksEnabled(false);
     w->biome_conf_watcher = watch_path(user.fileName(), [w] { w->reload_biome_conf(); });
 
-    w->platform_filter = std::make_unique<PlatformThemeFilter>([w] { w->on_platform_theme_change(); });
+    w->platform_filter = std::make_unique<PlatformThemeFilter>(
+        [w] { w->on_platform_theme_change(); },
+        [w] { w->on_platform_font_change(); });
     qApp->installEventFilter(w->platform_filter.get());
 
     if (!platform_owns_icons) {
