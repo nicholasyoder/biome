@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Live-reload window titlebars, menus, and the Alt+Tab switcher on `QEvent::ApplicationFontChange` and inherit system font sizes instead of hardcoding 10 pt
   - Add automatic Variable Refresh Rate (VRR / adaptive sync) for fullscreen windows on VRR-capable displays, with `Biome.conf` persistence for explicit `wlr-output-management-v1` adaptive-sync settings
   - Prefer wlroots' Vulkan renderer by default (with automatic fallback to GLES2/pixman and `WLR_RENDERER` override support), enabling hardware color transforms and shader gamma fallback
   - Add per-output late-latching frame pacing (cutting input-to-photon latency and keeping mixed-refresh monitors smooth) and explicit-sync commit fence gating so a slow GPU app cannot stall the cursor or other windows
