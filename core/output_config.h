@@ -26,7 +26,7 @@ struct OutputConfig {
     };
     std::optional<Mode> mode; // nullopt = "preferred"
 
-    double scale = 1.0;
+    std::optional<double> scale; // nullopt = automatic EDID-DPI default
     std::optional<std::pair<int, int>> position; // nullopt = auto-arrange
     // server->output_mgmt.layout_generation when `position` was recorded (Biome.conf = 0).
     unsigned position_generation = 0;

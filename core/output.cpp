@@ -9,6 +9,7 @@
 #include "core/output_arrange.h"
 #include "core/output_management.h"
 #include "core/output_power.h"
+#include "core/output_scale.h"
 #include "desktop/ext_workspace.h"
 #include "desktop/idle.h"
 #include "desktop/layer_shell.h"
@@ -718,15 +719,6 @@ static void server_new_output(wl_listener *listener, void *data) {
             cfg = it->second;
         }
     }
-    wlr_log(WLR_INFO, "output %s connected: enabled=%d scale=%.2f adaptive_sync=%d pos=%s%d,%d",
-            wlr_output->name, cfg.enabled, cfg.scale, cfg.adaptive_sync,
-            cfg.position ? "" : "auto ", cfg.position ? cfg.position->first : 0,
-            cfg.position ? cfg.position->second : 0);
-    if (cfg.adaptive_sync && !wlr_output->adaptive_sync_supported) {
-        wlr_log(WLR_INFO, "output %s: configured adaptive_sync not supported by output",
-                wlr_output->name);
-    }
-
     wlr_output_state state;
     wlr_output_state_init(&state);
 
@@ -738,10 +730,14 @@ static void server_new_output(wl_listener *listener, void *data) {
 
     // A rejected modeset retries with the preferred mode, unless that's what was just tried.
     bool can_retry = cfg.mode.has_value();
+    int mode_width = wlr_output->width;
+    int mode_height = wlr_output->height;
     if (cfg.mode.has_value()) {
         wlr_output_mode *chosen_mode = find_matching_mode(wlr_output, *cfg.mode);
         if (chosen_mode != nullptr) {
             wlr_output_state_set_mode(&state, chosen_mode);
+            mode_width = chosen_mode->width;
+            mode_height = chosen_mode->height;
         } else {
             // No advertised mode matches - either this backend has no
             // fixed mode list at all (the nested Wayland/X11 dev
@@ -755,17 +751,33 @@ static void server_new_output(wl_listener *listener, void *data) {
                     wlr_output->name, cfg.mode->width, cfg.mode->height, cfg.mode->refresh_mhz);
             wlr_output_state_set_custom_mode(&state, cfg.mode->width, cfg.mode->height,
                                               cfg.mode->refresh_mhz);
+            mode_width = cfg.mode->width;
+            mode_height = cfg.mode->height;
         }
     } else {
         // Some backends (e.g. DRM+KMS) require a mode to be set before use.
         wlr_output_mode *mode = default_mode(wlr_output);
         if (mode != nullptr) {
             wlr_output_state_set_mode(&state, mode);
+            mode_width = mode->width;
+            mode_height = mode->height;
             can_retry = mode != wlr_output_preferred_mode(wlr_output);
         }
     }
 
-    wlr_output_state_set_scale(&state, static_cast<float>(cfg.scale));
+    const double scale = cfg.scale.value_or(
+        default_output_scale(wlr_output->name, mode_width, mode_height,
+                             wlr_output->phys_width, wlr_output->phys_height));
+    wlr_log(WLR_INFO, "output %s connected: enabled=%d scale=%s%.2f adaptive_sync=%d pos=%s%d,%d",
+            wlr_output->name, cfg.enabled, cfg.scale ? "" : "auto ", scale, cfg.adaptive_sync,
+            cfg.position ? "" : "auto ", cfg.position ? cfg.position->first : 0,
+            cfg.position ? cfg.position->second : 0);
+    if (cfg.adaptive_sync && !wlr_output->adaptive_sync_supported) {
+        wlr_log(WLR_INFO, "output %s: configured adaptive_sync not supported by output",
+                wlr_output->name);
+    }
+
+    wlr_output_state_set_scale(&state, static_cast<float>(scale));
     wlr_output_state_set_transform(&state, cfg.transform);
 
     bool vrr_enabled = false;
@@ -777,10 +789,17 @@ static void server_new_output(wl_listener *listener, void *data) {
         wlr_output_state retry;
         wlr_output_state_init(&retry);
         wlr_output_state_set_enabled(&retry, true);
+        int retry_width = wlr_output->width;
+        int retry_height = wlr_output->height;
         if (wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output)) {
             wlr_output_state_set_mode(&retry, mode);
+            retry_width = mode->width;
+            retry_height = mode->height;
         }
-        wlr_output_state_set_scale(&retry, static_cast<float>(cfg.scale));
+        const double retry_scale = cfg.scale.value_or(
+            default_output_scale(wlr_output->name, retry_width, retry_height,
+                                 wlr_output->phys_width, wlr_output->phys_height));
+        wlr_output_state_set_scale(&retry, static_cast<float>(retry_scale));
         wlr_output_state_set_transform(&retry, cfg.transform);
         modeset_ok = commit_initial_state(wlr_output, &retry, cfg.adaptive_sync, &vrr_enabled, &vrr_failed);
         wlr_output_state_finish(&retry);

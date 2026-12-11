@@ -960,3 +960,23 @@ locker.
   failure rather than disabling the output. `publish_configuration()` reports the logical
   `adaptive_sync_requested` state on VRR-capable outputs so fullscreen auto-VRR neither churns
   display-profile clients nor gets mis-persisted as always-on during unrelated applies.
+
+## Automatic EDID-DPI default scaling (`core/output_scale.{h,cpp}`, `core/output.cpp`, `core/output_config.cpp`)
+
+- **Unconfigured-only default:** `OutputConfig::scale` is `std::optional<double>`
+  (`std::nullopt` when the connector or its `scale` key is omitted, or set to `auto`).
+  On `server_new_output()`, an unset scale calls `default_output_scale()` using the
+  chosen mode's pixel resolution (and recomputes if a rejected modeset falls back to the
+  preferred mode). Startup never writes `Biome.conf`; any subsequent
+  `wlr-output-management-v1` apply persists the applied scale, overriding auto-scaling
+  on later connects and restarts.
+- **DPI formula & bounds:** targets `96.0` DPI for external outputs and `105.6` DPI
+  (`96 × 1.1`) for internal panels (`eDP*`, `LVDS*`, `DSI*`), snaps to 25% steps in
+  `[1.0, 3.0]`, keeps raw scales `< 1.20` at `1.0` (so standard ~109 DPI 27" 1440p and
+  34" ultrawide monitors stay unscaled), and caps the step so the logical short axis
+  never drops below 720 px.
+- **EDID sanity guards:** returns `1.0` when pixel or physical dimensions are missing,
+  when EDID physical mm matches known aspect-ratio sentinels (`16×9`, `16×10`, `160×90`,
+  `160×100`, `1600×900`, `1600×1000`), when the diagonal falls outside `[5", 30"]`
+  (internal) / `[10", 65"]` (external), or when orientation-independent pixel vs.
+  physical aspect ratio differs by more than 15%.

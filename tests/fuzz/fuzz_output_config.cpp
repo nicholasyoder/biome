@@ -8,6 +8,7 @@
 #include "core/config.h"
 #include "core/output_arrange.h"
 #include "core/output_config.h"
+#include "core/output_scale.h"
 
 #include <QDir>
 #include <QFile>
@@ -106,7 +107,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         std::vector<wlr_box> boxes;
         for (const auto &[name, cfg] : configs) {
             (void)name;
-            BIOME_FUZZ_CHECK(std::isfinite(cfg.scale) && cfg.scale > 0.0 && cfg.scale <= 10.0);
+            if (cfg.scale.has_value()) {
+                BIOME_FUZZ_CHECK(std::isfinite(*cfg.scale) && *cfg.scale > 0.0 && *cfg.scale <= 10.0);
+            }
             BIOME_FUZZ_CHECK(cfg.transform >= WL_OUTPUT_TRANSFORM_NORMAL
                 && cfg.transform <= WL_OUTPUT_TRANSFORM_FLIPPED_270);
             BIOME_FUZZ_CHECK(cfg.rgb_range == OutputConfig::RgbRange::Full
@@ -122,7 +125,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 const int x = cfg.position ? std::clamp(cfg.position->first, -50000, 50000) : 0;
                 const int y = cfg.position ? std::clamp(cfg.position->second, -50000, 50000) : 0;
                 const wlr_box box = effective_layout_box(x, y, w, h, cfg.transform,
-                    static_cast<float>(cfg.scale));
+                    static_cast<float>(cfg.scale.value_or(1.0)));
                 if (box.width > 0 && box.height > 0) {
                     boxes.push_back(box);
                 }
@@ -165,6 +168,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
         const std::vector<RelayoutStep> steps = plan_relayout(relayout);
         BIOME_FUZZ_CHECK(steps.size() == relayout.size());
+
+        // EDID-DPI default scale invariants across arbitrary dimensions.
+        for (size_t i = 0; i + 8 <= payload_size && i < 64; i += 8) {
+            const uint8_t *p = payload + i;
+            const int pw = static_cast<int>(static_cast<uint16_t>(p[0] | (p[1] << 8))) - 1024;
+            const int ph = static_cast<int>(static_cast<uint16_t>(p[2] | (p[3] << 8))) - 1024;
+            const int mw = static_cast<int>(static_cast<uint16_t>(p[4] | (p[5] << 8))) - 128;
+            const int mh = static_cast<int>(static_cast<uint16_t>(p[6] | (p[7] << 8))) - 128;
+            const char *out_name = (p[0] & 1) ? "eDP-1" : "DP-1";
+            const double s = default_output_scale(out_name, pw, ph, mw, mh);
+            BIOME_FUZZ_CHECK(std::isfinite(s) && s >= 1.0 && s <= 3.0);
+            BIOME_FUZZ_CHECK(std::fabs(s * 4.0 - std::round(s * 4.0)) < 1e-9);
+        }
     }
 
     return 0;
