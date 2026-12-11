@@ -1,3 +1,26 @@
+biome (0.7.0) unstable; urgency=medium
+
+  * Automatically pick a 25%-step default HiDPI scale in `[1.0, 3.0]` from EDID
+    DPI when an unconfigured monitor connects, with sanity guards so TVs and
+    malformed EDIDs stay at `1.0`
+  * Live-reload window titlebars, menus, and the Alt+Tab switcher on
+    `QEvent::ApplicationFontChange` and inherit system font sizes instead of
+    hardcoding 10 pt
+  * Add automatic Variable Refresh Rate (VRR / adaptive sync) for fullscreen
+    windows on VRR-capable displays, with `Biome.conf` persistence for explicit
+    `wlr-output-management-v1` adaptive-sync settings
+  * Prefer wlroots' Vulkan renderer by default (with automatic fallback to
+    GLES2/pixman and `WLR_RENDERER` override support), enabling hardware color
+    transforms and shader gamma fallback
+  * Add per-output late-latching frame pacing (cutting input-to-photon latency
+    and keeping mixed-refresh monitors smooth) and explicit-sync commit fence
+    gating so a slow GPU app cannot stall the cursor or other windows
+  * Add supervised crash recovery (`biome --supervise`), keeping the Wayland
+    socket open so Qt clients reconnect across compositor restarts, preserving
+    session lock state fail-closed, and capping crash loops
+
+ -- Nicholas Yoder <nicholasyoder@proton.me>  Fri, 11 Dec 2026 12:00:00 -0500
+
 biome (0.6.0) unstable; urgency=medium
 
   * Enable full RELRO linker hardening, run headless integration (including

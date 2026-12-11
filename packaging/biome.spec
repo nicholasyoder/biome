@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.6.0
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -59,6 +59,26 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Fri Dec 11 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.7.0-1
+- Automatically pick a 25%%-step default HiDPI scale in `[1.0, 3.0]` from EDID
+  DPI when an unconfigured monitor connects, with sanity guards so TVs and
+  malformed EDIDs stay at `1.0`
+- Live-reload window titlebars, menus, and the Alt+Tab switcher on
+  `QEvent::ApplicationFontChange` and inherit system font sizes instead of
+  hardcoding 10 pt
+- Add automatic Variable Refresh Rate (VRR / adaptive sync) for fullscreen
+  windows on VRR-capable displays, with `Biome.conf` persistence for explicit
+  `wlr-output-management-v1` adaptive-sync settings
+- Prefer wlroots' Vulkan renderer by default (with automatic fallback to
+  GLES2/pixman and `WLR_RENDERER` override support), enabling hardware color
+  transforms and shader gamma fallback
+- Add per-output late-latching frame pacing (cutting input-to-photon latency
+  and keeping mixed-refresh monitors smooth) and explicit-sync commit fence
+  gating so a slow GPU app cannot stall the cursor or other windows
+- Add supervised crash recovery (`biome --supervise`), keeping the Wayland
+  socket open so Qt clients reconnect across compositor restarts, preserving
+  session lock state fail-closed, and capping crash loops
+
 * Sun Dec 06 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.6.0-1
 - Enable full RELRO linker hardening, run headless integration (including
   GlobalShortcuts portal) tests and deterministic parser fuzz targets in CTest
