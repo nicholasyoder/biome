@@ -196,13 +196,57 @@ static int shim_vrr_mode(const char *name) {
     return 0;
 }
 
+static void shim_apply_output_edid(struct wlr_output *output) {
+    if (!output->name || output->global != NULL) {
+        return;
+    }
+    const char *spec = getenv("BIOME_SHIM_OUTPUT_EDID");
+    if (!spec || !spec[0]) {
+        return;
+    }
+    const size_t name_len = strlen(output->name);
+    const char *p = spec;
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        const size_t entry_len = comma ? (size_t)(comma - p) : strlen(p);
+        if (entry_len > name_len + 1 && strncmp(p, output->name, name_len) == 0 && p[name_len] == '=') {
+            char buf[128];
+            const size_t val_len = entry_len - (name_len + 1);
+            if (val_len < sizeof(buf)) {
+                memcpy(buf, p + name_len + 1, val_len);
+                buf[val_len] = '\0';
+                int pw = 0, ph = 0, mw = 0, mh = 0;
+                char rename[32] = "";
+                if (sscanf(buf, "%dx%d@%dx%d:%31s", &pw, &ph, &mw, &mh, rename) >= 4) {
+                    output->width = pw;
+                    output->height = ph;
+                    output->phys_width = mw;
+                    output->phys_height = mh;
+                    if (rename[0]) {
+                        wlr_output_set_name(output, rename);
+                    }
+                    fprintf(stderr, "SHIM: edid %s %dx%d %dx%dmm\n", output->name, pw, ph, mw, mh);
+                }
+            }
+            return;
+        }
+        if (!comma) {
+            break;
+        }
+        p = comma + 1;
+    }
+}
+
 bool wlr_output_init_render(struct wlr_output *output, struct wlr_allocator *allocator,
                             struct wlr_renderer *renderer) {
     bool (*real)(struct wlr_output *, struct wlr_allocator *, struct wlr_renderer *) =
         dlsym(RTLD_NEXT, "wlr_output_init_render");
     bool ok = real(output, allocator, renderer);
-    if (ok && shim_vrr_mode(output->name) != 0) {
-        output->adaptive_sync_supported = true;
+    if (ok) {
+        shim_apply_output_edid(output);
+        if (shim_vrr_mode(output->name) != 0) {
+            output->adaptive_sync_supported = true;
+        }
     }
     return ok;
 }

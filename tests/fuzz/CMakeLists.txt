@@ -55,6 +55,7 @@ biome_add_fuzz_target(output_config 5000
     SOURCES
         ${CMAKE_SOURCE_DIR}/core/config.cpp
         ${CMAKE_SOURCE_DIR}/core/output_config.cpp
+        ${CMAKE_SOURCE_DIR}/core/output_scale.cpp
         ${CMAKE_SOURCE_DIR}/core/output_arrange.cpp
     LIBS
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER Qt6::Core

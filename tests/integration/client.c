@@ -1771,6 +1771,7 @@ struct om_head {
     char name[32];
     int enabled;
     int32_t x, y;
+    double scale;
     uint32_t adaptive_sync;
 };
 static struct om_head om_heads[MAX_OUTPUTS];
@@ -1794,7 +1795,10 @@ static void om_head_pos(void *d, struct zwlr_output_head_v1 *h, int32_t x, int32
     ((struct om_head *)d)->y = y;
 }
 static void om_head_transform(void *d, struct zwlr_output_head_v1 *h, int32_t t) { (void)d; (void)h; (void)t; }
-static void om_head_scale(void *d, struct zwlr_output_head_v1 *h, wl_fixed_t s) { (void)d; (void)h; (void)s; }
+static void om_head_scale(void *d, struct zwlr_output_head_v1 *h, wl_fixed_t s) {
+    (void)h;
+    ((struct om_head *)d)->scale = wl_fixed_to_double(s);
+}
 static void om_head_finished(void *d, struct zwlr_output_head_v1 *h) { (void)d; (void)h; }
 static void om_head_make(void *d, struct zwlr_output_head_v1 *h, const char *m) { (void)d; (void)h; (void)m; }
 static void om_head_model(void *d, struct zwlr_output_head_v1 *h, const char *m) { (void)d; (void)h; (void)m; }
@@ -1859,6 +1863,40 @@ static int run_output_mgmt(int argc, char **argv) {
             say("head %s enabled=%d adaptive_sync=%s", om_heads[i].name, om_heads[i].enabled,
                 om_heads[i].adaptive_sync == ZWLR_OUTPUT_HEAD_V1_ADAPTIVE_SYNC_STATE_ENABLED ? "enabled" : "disabled");
         }
+        return 0;
+    }
+    if (!strcmp(sub, "scales")) {
+        for (int i = 0; i < om_nheads; i++) {
+            say("head %s enabled=%d scale=%.2f", om_heads[i].name, om_heads[i].enabled, om_heads[i].scale);
+        }
+        return 0;
+    }
+    if (!strcmp(sub, "set-scale") && argc > 4) {
+        const char *target = argv[3];
+        double scale = atof(argv[4]);
+        struct zwlr_output_configuration_v1 *cfg =
+            zwlr_output_manager_v1_create_configuration(output_manager, output_manager_serial);
+        zwlr_output_configuration_v1_add_listener(cfg, &om_cfg_listener, NULL);
+        for (int i = 0; i < om_nheads; i++) {
+            if (!om_heads[i].enabled) {
+                zwlr_output_configuration_v1_disable_head(cfg, om_heads[i].head);
+                continue;
+            }
+            struct zwlr_output_configuration_head_v1 *ch =
+                zwlr_output_configuration_v1_enable_head(cfg, om_heads[i].head);
+            zwlr_output_configuration_head_v1_set_position(ch, om_heads[i].x, om_heads[i].y);
+            if (!strcmp(om_heads[i].name, target)) {
+                zwlr_output_configuration_head_v1_set_scale(ch, wl_fixed_from_double(scale));
+            }
+        }
+        om_cfg_result = 0;
+        zwlr_output_configuration_v1_apply(cfg);
+        while (!om_cfg_result) {
+            if (wl_display_dispatch(display) < 0) return 1;
+        }
+        say("apply %s", om_cfg_result == 1 ? "succeeded" : (om_cfg_result == 2 ? "failed" : "cancelled"));
+        zwlr_output_configuration_v1_destroy(cfg);
+        wl_display_roundtrip(display);
         return 0;
     }
     if (!strcmp(sub, "set-vrr") && argc > 4) {

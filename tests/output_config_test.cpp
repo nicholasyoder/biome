@@ -35,7 +35,9 @@ bool same(const OutputConfig &a, const OutputConfig &b) {
     bool mode_same = a.mode.has_value() == b.mode.has_value() &&
         (!a.mode || (a.mode->width == b.mode->width && a.mode->height == b.mode->height &&
                      a.mode->refresh_mhz == b.mode->refresh_mhz));
-    return a.enabled == b.enabled && mode_same && static_cast<float>(a.scale) == static_cast<float>(b.scale) &&
+    bool scale_same = a.scale.has_value() == b.scale.has_value() &&
+        (!a.scale || static_cast<float>(*a.scale) == static_cast<float>(*b.scale));
+    return a.enabled == b.enabled && mode_same && scale_same &&
         a.position == b.position && a.transform == b.transform && a.rgb_range == b.rgb_range &&
         a.adaptive_sync == b.adaptive_sync;
 }
@@ -84,18 +86,20 @@ int main() {
     expect(!mode("preferred") && !mode("Preferred") && !mode(""), "mode: preferred");
     expect(!mode("garbage") && !mode("x1080") && !mode("1920x") && !mode("-1x5"), "mode: malformed");
 
-    // Non-finite scale values must fall back to 1.0 instead of propagating NaN/inf.
+    // Non-finite scale values must fall back to 1.0; omitted or "auto" stay unset (auto EDID-DPI).
     const QString bad_ini = home.filePath(QStringLiteral("bad.conf"));
     QFile f(bad_ini);
     expect(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "open bad.conf");
-    f.write("[Outputs]\nDP-9\\scale=nan\nDP-10\\scale=inf\nDP-11\\adaptive_sync=true\nDP-12\\adaptive_sync=bogus\n");
+    f.write("[Outputs]\nDP-9\\scale=nan\nDP-10\\scale=inf\nDP-11\\adaptive_sync=true\nDP-12\\adaptive_sync=bogus\nDP-13\\scale=auto\n");
     f.close();
     const auto bad = load_output_configs(load_biome_config_file(bad_ini));
     expect(bad.count("DP-9") == 1 && bad.at("DP-9").scale == 1.0 && !bad.at("DP-9").adaptive_sync,
            "nan scale falls back to 1.0 and default adaptive_sync is false");
     expect(bad.count("DP-10") == 1 && bad.at("DP-10").scale == 1.0, "inf scale falls back to 1.0");
-    expect(bad.count("DP-11") == 1 && bad.at("DP-11").adaptive_sync, "adaptive_sync=true parses true");
+    expect(bad.count("DP-11") == 1 && bad.at("DP-11").adaptive_sync && !bad.at("DP-11").scale.has_value(),
+           "adaptive_sync=true parses true and leaves scale unset");
     expect(bad.count("DP-12") == 1 && !bad.at("DP-12").adaptive_sync, "malformed adaptive_sync falls back to false");
+    expect(bad.count("DP-13") == 1 && !bad.at("DP-13").scale.has_value(), "scale=auto leaves scale unset");
 
     if (failures != 0) {
         return EXIT_FAILURE;

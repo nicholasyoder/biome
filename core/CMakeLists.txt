@@ -45,6 +45,8 @@ add_executable(biome
     cursor_config.cpp
     output_config.h
     output_config.cpp
+    output_scale.h
+    output_scale.cpp
     fade_config.h
     fade_config.cpp
     touchpad_config.h

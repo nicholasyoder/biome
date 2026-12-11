@@ -39,13 +39,6 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.7.0 — crash recovery, frame pacing, Vulkan, VRR & DPI (with Forest 0.15.0)
-
-- **Automatic EDID-DPI default scaling.** Pick a 25%-step default scale in
-  `[1.0, 3.0]` on first connect of an unconfigured HiDPI output (96 DPI
-  external / 105.6 DPI internal, with diagonal and aspect-ratio sanity guards
-  so lying TVs stay at `1.0`).
-
 ## 0.8.0 — color management/HDR, WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
 - **`color-management-v1` / HDR.** Adopt wlroots 0.20's color-management

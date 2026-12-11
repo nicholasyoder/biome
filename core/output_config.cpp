@@ -105,9 +105,13 @@ bool parse_adaptive_sync(const QString &raw, const QString &connector) {
     return false;
 }
 
-double parse_scale(const QString &raw, const QString &connector) {
+std::optional<double> parse_scale(const QString &raw, const QString &connector) {
+    const QString trimmed = raw.trimmed();
+    if (trimmed.isEmpty() || trimmed.compare("auto", Qt::CaseInsensitive) == 0) {
+        return std::nullopt;
+    }
     bool ok = false;
-    const double scale = raw.toDouble(&ok);
+    const double scale = trimmed.toDouble(&ok);
     if (!ok || !std::isfinite(scale) || scale <= 0.0 || scale > 10.0) {
         qWarning() << "Biome: output" << connector << "has invalid scale" << raw
                    << "- using 1.0";
@@ -160,7 +164,9 @@ std::unordered_map<std::string, OutputConfig> load_output_configs(const BiomeCon
         OutputConfig cfg;
         cfg.enabled = settings.value(group + "enabled", true).toBool();
         cfg.mode = parse_mode(settings.value(group + "mode", "preferred").toString(), connector);
-        cfg.scale = parse_scale(settings.value(group + "scale", "1.0").toString(), connector);
+        if (settings.contains(group + "scale")) {
+            cfg.scale = parse_scale(settings.value(group + "scale").toString(), connector);
+        }
 
         const bool has_x = settings.contains(group + "x");
         const bool has_y = settings.contains(group + "y");
@@ -193,7 +199,9 @@ void save_output_configs(const std::vector<std::pair<std::string, OutputConfig>>
         if (cfg.mode.has_value()) {
             settings.setValue(group + "mode", format_mode(*cfg.mode));
         }
-        settings.setValue(group + "scale", format_scale(cfg.scale));
+        if (cfg.scale.has_value()) {
+            settings.setValue(group + "scale", format_scale(*cfg.scale));
+        }
         if (cfg.position.has_value()) {
             settings.setValue(group + "x", cfg.position->first);
             settings.setValue(group + "y", cfg.position->second);

@@ -17,6 +17,13 @@ target_include_directories(output_config_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(output_config_test PRIVATE PkgConfig::WAYLAND_SERVER Qt6::Core)
 add_test(NAME output_config COMMAND output_config_test)
 
+add_executable(output_scale_test
+    output_scale_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/output_scale.cpp
+)
+target_include_directories(output_scale_test PRIVATE ${CMAKE_SOURCE_DIR})
+add_test(NAME output_scale COMMAND output_scale_test)
+
 add_executable(touchpad_config_test
     touchpad_config_test.cpp
     ${CMAKE_SOURCE_DIR}/core/config.cpp
@@ -155,7 +162,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})
