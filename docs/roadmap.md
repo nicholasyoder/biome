@@ -39,11 +39,8 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.8.0 — color management/HDR, WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
+## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **`color-management-v1` / HDR.** Adopt wlroots 0.20's color-management
-  protocol (`wlr_scene_set_color_manager_v1`) once `wlr_vk_renderer` is
-  validated.
 - **Configurable WM hotkeys & touchpad gestures (needs design with Forest).**
   Add window management actions (`Super+Arrows` 12-column snapping / maximize
   / minimize, `Alt+F4` close, `Alt+Space` window menu, `Super+drag` /
@@ -86,10 +83,14 @@ session logs or design discussion.
   since wlroots refuses a modeset on a disabled output. Test the config, apply
   positions now, and defer an off output's mode/scale/transform to its
   power-on. Forest never applies while blanked; this covers other clients.
-- **Displays settings: per-output RGB range.** `rgb_range` is hand-edited in
-  `Biome.conf` only. No standard protocol carries it (wlr-output-management
-  has no such field), so a Forest control needs a Biome-specific mechanism;
-  revisit when there's a concrete need.
+- **Displays settings: per-output HDR and RGB range.** `hdr` and `rgb_range`
+  are hand-edited in `Biome.conf` only. No standard protocol carries them
+  (wlr-output-management has no such fields), so a Forest control needs a
+  Biome-specific mechanism.
+- **Screen capture of HDR outputs.** Captures get the 10-bit PQ buffer, which
+  Forest's screenshot and share tools don't accept or tone-map.
+- **Night light on HDR outputs.** The gamma ramp is applied to the PQ signal,
+  so it dims and tints far more than on SDR.
 - **GlobalShortcuts consent / configuration UI.** Today every
   `BindShortcuts` request is auto-accepted unless its trigger collides with
   a built-in or another binding. A real consent dialog needs a Wayland

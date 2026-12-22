@@ -483,6 +483,10 @@ struct BiomeOutput {
     bool adaptive_sync_requested = false;
     bool adaptive_sync_failed = false;
 
+    // Configured and supported; applied by the next scene commit after hdr_applied clears.
+    bool hdr = false;
+    bool hdr_applied = false;
+
     // Session lock (desktop/session_lock.cpp), created for every output so one
     // hotplugged mid-lock is blanked from its first frame. lock_rect is the
     // opaque backstop under the client's lock surface.

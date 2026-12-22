@@ -38,7 +38,7 @@ bool same(const OutputConfig &a, const OutputConfig &b) {
     bool scale_same = a.scale.has_value() == b.scale.has_value() &&
         (!a.scale || static_cast<float>(*a.scale) == static_cast<float>(*b.scale));
     return a.enabled == b.enabled && mode_same && scale_same &&
-        a.position == b.position && a.transform == b.transform && a.rgb_range == b.rgb_range &&
+        a.position == b.position && a.transform == b.transform && a.rgb_range == b.rgb_range && a.hdr == b.hdr &&
         a.adaptive_sync == b.adaptive_sync;
 }
 
@@ -54,6 +54,7 @@ int main() {
     OutputConfig disabled = config({1920, 1080, 60000}, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0);
     disabled.enabled = false;
     disabled.rgb_range = OutputConfig::RgbRange::Limited;
+    disabled.hdr = true;
     OutputConfig never_placed; // no mode/position: those keys stay unwritten
     never_placed.enabled = false;
     const std::vector<std::pair<std::string, OutputConfig>> saved = {

@@ -40,6 +40,9 @@ struct OutputConfig {
 
     // Explicit wlr-output-management-v1 / config VRR preference (false = auto for fullscreen).
     bool adaptive_sync = false;
+
+    // BT.2020 + PQ output, on displays that support it. Off by default.
+    bool hdr = false;
 };
 
 // "WIDTHxHEIGHT[@HZ]"; nullopt for "preferred" or malformed input (logged).
