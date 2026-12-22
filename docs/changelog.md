@@ -1,6 +1,9 @@
 Changelog
 ============
 
+* Unreleased
+  - Add color management (`color-management-v1`) and opt-in HDR per output (`hdr=true` in `Biome.conf`)
+
 * Release 0.7.0 - 2026-12-11
   - Automatically pick a 25%-step default HiDPI scale in `[1.0, 3.0]` from EDID DPI when an unconfigured monitor connects, with sanity guards so TVs and malformed EDIDs stay at `1.0`
   - Live-reload window titlebars, menus, and the Alt+Tab switcher on `QEvent::ApplicationFontChange` and inherit system font sizes instead of hardcoding 10 pt

@@ -97,11 +97,11 @@ QString format_rgb_range(OutputConfig::RgbRange range) {
     }
 }
 
-bool parse_adaptive_sync(const QString &raw, const QString &connector) {
+bool parse_bool(const QString &raw, const char *key, const QString &connector) {
     const QString v = raw.trimmed().toLower();
     if (v == "true" || v == "1" || v == "yes" || v == "on") return true;
     if (v == "false" || v == "0" || v == "no" || v == "off") return false;
-    qWarning() << "Biome: output" << connector << "has unknown adaptive_sync" << raw << "- using false";
+    qWarning() << "Biome: output" << connector << "has unknown" << key << raw << "- using false";
     return false;
 }
 
@@ -179,7 +179,8 @@ std::unordered_map<std::string, OutputConfig> load_output_configs(const BiomeCon
 
         cfg.transform = parse_transform(settings.value(group + "transform", "normal").toString(), connector);
         cfg.rgb_range = parse_rgb_range(settings.value(group + "rgb_range", "full").toString(), connector);
-        cfg.adaptive_sync = parse_adaptive_sync(settings.value(group + "adaptive_sync", "false").toString(), connector);
+        cfg.adaptive_sync = parse_bool(settings.value(group + "adaptive_sync", "false").toString(), "adaptive_sync", connector);
+        cfg.hdr = parse_bool(settings.value(group + "hdr", "false").toString(), "hdr", connector);
 
         result.emplace(connector.toStdString(), cfg);
     }
@@ -209,6 +210,7 @@ void save_output_configs(const std::vector<std::pair<std::string, OutputConfig>>
         settings.setValue(group + "transform", format_transform(cfg.transform));
         settings.setValue(group + "rgb_range", format_rgb_range(cfg.rgb_range));
         settings.setValue(group + "adaptive_sync", cfg.adaptive_sync);
+        settings.setValue(group + "hdr", cfg.hdr);
     }
     settings.sync();
     if (settings.status() != QSettings::NoError) {

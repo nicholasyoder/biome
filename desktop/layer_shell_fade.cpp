@@ -310,6 +310,11 @@ BiomeScanoutFade *scanout_fade_create(BiomeLayerSurface *wrapper) {
     BiomeServer *server = wrapper->server;
     wlr_scene_tree *client_tree = wrapper->scene_layer_surface->tree;
 
+    // The snapshot would be PQ-encoded and then converted a second time.
+    if (output->wlr->image_description != nullptr) {
+        return nullptr;
+    }
+
     // Only a full-output surface can reach scanout; callers fall back to Opacity.
     wlr_box output_box = {};
     wlr_output_effective_resolution(output->wlr, &output_box.width, &output_box.height);

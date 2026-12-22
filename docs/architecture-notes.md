@@ -50,6 +50,21 @@ true (left unadvertised on pixman or backends without timeline sync).
   and `wlr_scene` forwards per-surface encoding/range automatically. Unprivileged
   global: exposed to sandboxed video players and browsers.
 
+## Color management & HDR (`core/output_color.cpp`, `core/output.cpp`)
+
+- **`color-management-v1`** is advertised only when the renderer has
+  `input_color_transform` (Vulkan); `wlr_scene` then handles per-surface
+  descriptions and preferred-description feedback.
+- **HDR is opt-in** (`[Outputs] <name>\hdr=true`): many HDR-capable panels look
+  worse in HDR mode. It needs BT.2020 and PQ in the EDID.
+- **The image description must go through `wlr_scene_output_build_state()`.**
+  The scene computes its SDR->PQ transform only when the state it builds carries
+  the description, and skips it on direct scanout. So `output_commit_scene()`
+  adds it to the first frame of each new scene output (`hdr_applied`), with
+  attach-render locked. Committing it separately shows SDR values as PQ.
+- **ScanoutSnapshot fades fall back to Opacity** on HDR outputs: the snapshot
+  is already PQ-encoded and would be converted again.
+
 ## Keyboard shortcuts inhibit (`core/input.cpp`, `core/keybindings.cpp`)
 
 `wlr_keyboard_shortcuts_inhibit_v1_create()` activates every new inhibitor

@@ -329,7 +329,17 @@ static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_out
     wlr_scene_output_state_options options = {};
     options.timer = &output->scene_timer;
     output->scene_timer_valid = false;
+    // The scene only sets up its SDR->PQ transform when build_state sees the
+    // description, and not if that frame is direct scanout.
+    const bool apply_hdr = output->hdr && !output->hdr_applied;
+    if (apply_hdr) {
+        output->hdr = output_state_set_hdr(output->wlr, &state);
+        wlr_output_lock_attach_render(output->wlr, true);
+    }
     bool committed = wlr_scene_output_build_state(scene_output, &state, &options);
+    if (apply_hdr) {
+        wlr_output_lock_attach_render(output->wlr, false);
+    }
     if (committed) {
         // Test VRR before tearing: DRM rejects async page-flips on the same
         // commit as a CRTC property change, so tearing yields on the transition frame.
@@ -354,6 +364,9 @@ static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_out
         *tearing_used = state.tearing_page_flip;
         committed = wlr_output_commit_state(output->wlr, &state);
         output->scene_timer_valid = committed;
+    }
+    if (committed && apply_hdr) {
+        output->hdr_applied = true;
     }
     if (!committed) {
         output_finish_scene_timer(output);
@@ -620,6 +633,7 @@ void output_set_enabled(BiomeOutput *output, bool enabled, std::optional<std::pa
             wlr_scene_output *scene_output = wlr_scene_output_create(server->scene, output->wlr);
             wlr_scene_output_layout_add_output(server->scene_layout, l_output, scene_output);
             gamma_reapply(server, output->wlr);
+            output->hdr_applied = false; // a new scene output has no transform yet
         }
         output->disabled = false;
         output->adaptive_sync_failed = false;
@@ -873,6 +887,11 @@ static void server_new_output(wl_listener *listener, void *data) {
     output->disabled = !cfg.enabled || !modeset_ok;
     output->powered_off = reconnected_off;
     output->adaptive_sync_requested = vrr_enabled;
+    output->hdr = cfg.hdr && output_supports_hdr(server, wlr_output);
+    if (cfg.hdr && !output->hdr) {
+        wlr_log(WLR_INFO, "output %s: configured hdr not supported by output or renderer",
+                wlr_output->name);
+    }
     output_set_enabled(output, cfg.enabled && modeset_ok, cfg.position);
     output->adaptive_sync_failed = vrr_failed;
     // Can move already-present outputs (restoring the last live layout), hence the settle.

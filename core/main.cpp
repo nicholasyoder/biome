@@ -15,6 +15,7 @@
 #include "core/supervisor.h"
 #include "core/touch.h"
 #include "core/keybindings.h"
+#include "core/output_color.h"
 #include "core/output.h"
 #include "core/gamma.h"
 #include "core/output_power.h"
@@ -465,6 +466,10 @@ int main(int argc, char *argv[]) {
     // Order: output_manager_init creates the scene and layers everyone uses;
     // input_init creates the seat that pointer_constraints and xwayland need.
     output_manager_init(&server);
+    if (!color_management_init(&server)) {
+        wlr_log(WLR_ERROR, "failed to create color-management-v1");
+        return fail_early();
+    }
     session_lock_init(&server);
     layer_shell_init(&server);
     foreign_toplevel_init(&server);
