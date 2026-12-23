@@ -4,6 +4,7 @@
 
 #include "core/keybindings.h"
 #include "core/pointer_constraints.h"
+#include "core/tablet.h"
 #include "core/touch.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/idle.h"
@@ -123,8 +124,10 @@ void cursor_reload_theme(BiomeServer *server, const char *theme, uint32_t size) 
 static void cursor_shape_manager_request_set_shape(wl_listener *listener, void *data) {
     BiomeServer *server = biome_server_from(listener, BiomePointer, request_set_shape);
     auto *event = static_cast<wlr_cursor_shape_manager_v1_request_set_shape_event *>(data);
-    if (event->device_type != WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER) {
-        // Biome has no tablet-tool support elsewhere either.
+    if (event->device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_TABLET_TOOL) {
+        if (tablet_may_set_cursor(server, event->tablet_tool, event->seat_client)) {
+            cursor_set_xcursor(server, wlr_cursor_shape_v1_name(event->shape));
+        }
         return;
     }
     // Same focused-client check as seat_request_cursor (core/input.cpp) for
@@ -167,11 +170,11 @@ void begin_interactive(BiomeToplevel *toplevel, BiomeCursorMode mode, uint32_t e
     if (toplevel->fullscreen) {
         return;
     }
-    // A touch on the client (its CSD) wins over a stale pointer focus.
+    // A touch or pen on the client (its CSD) wins over a stale pointer focus.
     const int32_t touch_id = check_pointer_focus ? touch_point_on(server, toplevel_surface(toplevel)) : -1;
     if (touch_id >= 0) {
         touch_begin_grab(server, touch_id);
-    } else if (check_pointer_focus) {
+    } else if (check_pointer_focus && !tablet_begin_grab(server, toplevel_surface(toplevel))) {
         wlr_surface *focused_surface = server->seat->pointer_state.focused_surface;
         // wlr_surface_get_root_surface() dereferences its argument
         // unconditionally - nothing having pointer focus at all trivially
@@ -539,9 +542,7 @@ void focus_for_press(BiomeServer *server, BiomeToplevel *toplevel, wlr_surface *
     focus_toplevel(toplevel);
 }
 
-// Super+left moves and Super+right resizes the window under the pointer.
-// True if the press was taken.
-static bool begin_super_drag(BiomeServer *server, uint32_t button) {
+bool cursor_begin_super_drag(BiomeServer *server, uint32_t button) {
     if ((button != BTN_LEFT && button != BTN_RIGHT) || server->grab.mode != BiomeCursorMode::Passthrough ||
             server->seat->drag != nullptr || server->seat->pointer_state.button_count > 0 ||
             server->constraints.active != nullptr || shortcuts_suppressed(server)) {
@@ -613,7 +614,7 @@ static void cursor_button(BiomeServer *server, uint32_t time_msec, uint32_t butt
         return;
     }
     if (pressed) {
-        if (begin_super_drag(server, button)) {
+        if (cursor_begin_super_drag(server, button)) {
             return;
         }
         interrupt_modifier_tap(server, false);
@@ -696,8 +697,8 @@ static void cursor_button(BiomeServer *server, uint32_t time_msec, uint32_t butt
     }
 }
 
-void cursor_emulate_button(BiomeServer *server, uint32_t time_msec, bool pressed) {
-    cursor_button(server, time_msec, BTN_LEFT, pressed);
+void cursor_emulate_button(BiomeServer *server, uint32_t time_msec, uint32_t button, bool pressed) {
+    cursor_button(server, time_msec, button, pressed);
 }
 
 void server_cursor_button(wl_listener *listener, void *data) {

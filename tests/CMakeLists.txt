@@ -129,6 +129,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
     set(itest_protocols
         "${WAYLAND_PROTOCOLS_DATADIR}/stable/presentation-time/presentation-time.xml"
+        "${WAYLAND_PROTOCOLS_DATADIR}/stable/tablet/tablet-v2.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/stable/xdg-shell/xdg-shell.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/color-representation/color-representation-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/ext-data-control/ext-data-control-v1.xml"
@@ -172,7 +173,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts wm-hotkeys supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts wm-hotkeys supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale tablet)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})

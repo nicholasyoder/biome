@@ -11,6 +11,10 @@ void touch_init(BiomeServer *server);
 void touch_finish(BiomeServer *server);
 
 void touch_new_device(BiomeServer *server, wlr_input_device *device);
+// The laid-out outputs, as input to touch_pick_output() (core/touch_map.h).
+void touch_map_candidates(BiomeServer *server, std::vector<struct TouchOutputCandidate> *candidates,
+    std::vector<wlr_output *> *outputs);
+
 bool touch_has_devices(BiomeServer *server);
 
 // The newest native point down on root's surface tree, or -1.

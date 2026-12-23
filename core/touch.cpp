@@ -12,6 +12,7 @@
 #include "desktop/window_menu.h"
 
 #include <algorithm>
+#include <linux/input-event-codes.h>
 #include <string>
 #include <type_traits>
 
@@ -67,7 +68,7 @@ void touch_finish(BiomeServer *server) {
     t.identify_trees.clear(); // already freed with the scene
 }
 
-static void layout_candidates(BiomeServer *server, std::vector<TouchOutputCandidate> *candidates,
+void touch_map_candidates(BiomeServer *server, std::vector<TouchOutputCandidate> *candidates,
         std::vector<wlr_output *> *outputs) {
     BiomeOutput *output;
     wl_list_for_each(output, &server->outputs, link) {
@@ -90,7 +91,7 @@ static void identify_close(BiomeServer *server) {
 static void touch_map_devices(BiomeServer *server) {
     std::vector<TouchOutputCandidate> candidates;
     std::vector<wlr_output *> outputs;
-    layout_candidates(server, &candidates, &outputs);
+    touch_map_candidates(server, &candidates, &outputs);
     bool ask = false;
     BiomeTouchDevice *device;
     wl_list_for_each(device, &server->touch.devices, link) {
@@ -127,7 +128,7 @@ static int identify_timer_fired(void *data) {
         return 0;
     }
     std::vector<TouchOutputCandidate> candidates;
-    layout_candidates(server, &candidates, &server->touch.identify_outputs);
+    touch_map_candidates(server, &candidates, &server->touch.identify_outputs);
     server->touch.identifying = pick;
     wlr_log(WLR_INFO, "Touch device '%s': output unclear, asking", pick->wlr->base.name);
     touch_identify_show(server, server->touch.identify_outputs, pick->wlr->base.name);
@@ -143,7 +144,7 @@ static bool identify_tap(BiomeServer *server, wlr_touch_down_event *event) {
     server->touch.swallowed.push_back(event->touch_id);
     std::vector<TouchOutputCandidate> candidates;
     std::vector<wlr_output *> outputs;
-    layout_candidates(server, &candidates, &outputs);
+    touch_map_candidates(server, &candidates, &outputs);
     if (outputs != server->touch.identify_outputs) {
         return true; // a relayout is about to re-ask
     }
@@ -312,7 +313,7 @@ static void touch_handle_down(wl_listener *listener, void *data) {
     server->touch.pointer_id = event->touch_id;
     server->touch.pointer_frame = true;
     cursor_warp(server, lx, ly, event->time_msec);
-    cursor_emulate_button(server, event->time_msec, true);
+    cursor_emulate_button(server, event->time_msec, BTN_LEFT, true);
 }
 
 static void touch_handle_motion(wl_listener *listener, void *data) {
@@ -376,7 +377,7 @@ static void touch_handle_up(wl_listener *listener, void *data) {
     if (event->touch_id == server->touch.pointer_id) {
         server->touch.pointer_id = -1;
         server->touch.pointer_frame = true;
-        cursor_emulate_button(server, event->time_msec, false);
+        cursor_emulate_button(server, event->time_msec, BTN_LEFT, false);
         return;
     }
     if (event->touch_id == server->touch.grab_id) {
@@ -395,7 +396,7 @@ static void touch_handle_cancel(wl_listener *listener, void *data) {
     if (event->touch_id == server->touch.pointer_id) {
         server->touch.pointer_id = -1;
         server->touch.pointer_frame = true;
-        cursor_emulate_button(server, event->time_msec, false);
+        cursor_emulate_button(server, event->time_msec, BTN_LEFT, false);
         return;
     }
     if (event->touch_id == server->touch.grab_id) {
