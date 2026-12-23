@@ -2,6 +2,9 @@
 
 #include "core/keybindings.h"
 
+#include "core/config.h"
+#include "core/keybinding_table.h"
+#include "desktop/decoration_bridge.h"
 #include "desktop/layer_shell.h"
 #include "desktop/switcher.h"
 #include "desktop/toplevel.h"
@@ -35,6 +38,7 @@ struct HeldBinding {
 } // namespace
 
 struct BiomeKeys {
+    std::vector<BiomeKeybinding> builtin;
     std::vector<PortalBinding> portal;
     std::vector<HeldBinding> held; // swallowed keys still down
     ModifierTap tap;
@@ -42,6 +46,7 @@ struct BiomeKeys {
 
 void keybindings_init(BiomeServer *server) {
     server->keys = new BiomeKeys;
+    keybindings_reload(server, biome_config());
 }
 
 void keybindings_finish(BiomeServer *server) {
@@ -70,8 +75,8 @@ bool shortcuts_inhibited(BiomeServer *server) {
     return false;
 }
 
-// Suppresses non-VT shortcuts while locked, behind an exclusive overlay, or
-// while the focused surface holds an active keyboard-shortcuts inhibitor.
+} // namespace
+
 bool shortcuts_suppressed(BiomeServer *server) {
     if (server->session_locked) {
         return true;
@@ -86,7 +91,9 @@ bool shortcuts_suppressed(BiomeServer *server) {
     return shortcuts_inhibited(server);
 }
 
-// Alt-Tab/Alt-Shift-Tab and Esc-to-cancel. Not a builtin_keybindings() entry:
+namespace {
+
+// Alt-Tab/Alt-Shift-Tab and Esc-to-cancel. Not a KeyAction:
 // it spans a whole Alt-hold, and xkb turns Shift+Tab into ISO_Left_Tab.
 bool handle_switcher_key(BiomeServer *server, xkb_keysym_t sym, uint32_t modifiers) {
     if (server->switcher.active && sym == XKB_KEY_Escape) {
@@ -133,67 +140,100 @@ void erase_swallowed(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyco
         held.end());
 }
 
-// Compiled-in default keybindings, each trigger run through parse_trigger()
-// itself rather than hand-built from WLR_MODIFIER_* constants - this
-// exercises the same parser a portal-registered shortcut will use, and
-// keeps built-ins and portal shortcuts genuinely the same mechanism instead
-// of two independent ones running side by side.
-const std::vector<BiomeKeybinding> &builtin_keybindings() {
-    static const std::vector<BiomeKeybinding> table = [] {
-        std::vector<BiomeKeybinding> t;
-        auto add = [&](const std::string &trigger, std::function<bool(BiomeServer *, uint32_t)> invoke) {
-            std::optional<ParsedTrigger> parsed = parse_trigger(QString::fromStdString(trigger));
-            if (!parsed) {
-                wlr_log(WLR_ERROR, "Biome: built-in keybinding trigger \"%s\" failed to parse",
-                    trigger.c_str());
-                return;
-            }
-            t.push_back(BiomeKeybinding{*parsed, std::move(invoke)});
-        };
+void switch_workspace_with_window(BiomeServer *server, int target) {
+    BiomeToplevel *activated = server->activated_toplevel;
+    if (activated != nullptr && activated->workspace == server->active_workspace) {
+        move_toplevel_to_workspace(activated, target);
+    }
+    switch_workspace(server, target);
+}
 
-#ifdef BIOME_DEV_BUILD
-        // Ends the whole session; dev builds only.
-        add("ALT+Escape", [](BiomeServer *server, uint32_t) {
-            wl_display_terminate(server->display);
-            return true;
-        });
-#endif
-
-        // Ctrl-Alt-Left/Right: switch workspace. Ctrl-Alt-Shift-Left/Right:
-        // same, but bring the focused window along too.
-        for (int dir = -1; dir <= 1; dir += 2) {
-            const char *plain = dir < 0 ? "CTRL+ALT+Left" : "CTRL+ALT+Right";
-            const char *with_shift = dir < 0 ? "CTRL+ALT+SHIFT+Left" : "CTRL+ALT+SHIFT+Right";
-
-            add(plain, [dir](BiomeServer *server, uint32_t) {
-                switch_workspace(server, server->active_workspace + dir);
-                return true;
-            });
-            add(with_shift, [dir](BiomeServer *server, uint32_t) {
-                int target = server->active_workspace + dir;
-                BiomeToplevel *activated = server->activated_toplevel;
-                if (activated != nullptr && activated->workspace == server->active_workspace) {
-                    move_toplevel_to_workspace(activated, target);
-                }
-                switch_workspace(server, target);
-                return true;
-            });
+// False (key goes to the client) if no window is active, e.g. a panel has focus.
+bool run_window_action(BiomeServer *server, KeyAction action) {
+    // Alt-Tab's highlighted window isn't the active one yet; swallow.
+    if (server->switcher.active) {
+        return true;
+    }
+    const bool menu_was_open = window_menu_active(server);
+    window_menu_close(server);
+    BiomeToplevel *toplevel = server->activated_toplevel;
+    if (toplevel == nullptr) {
+        return false;
+    }
+    if (action == KeyAction::Close) {
+        close_toplevel(toplevel);
+        return true;
+    }
+    if (action == KeyAction::WindowMenu) {
+        if (!menu_was_open) {
+            open_window_menu(toplevel);
         }
-
-        // Ctrl-Alt-1..4: jump directly to a workspace.
-        for (int i = 0; i < 4; i++) {
-            add("CTRL+ALT+" + std::to_string(i + 1), [i](BiomeServer *server, uint32_t) {
-                switch_workspace(server, i);
-                return true;
-            });
+        return true;
+    }
+    if (toplevel->fullscreen) {
+        return true;
+    }
+    switch (action) {
+    case KeyAction::Maximize: set_toplevel_maximized(toplevel, true); break;
+    case KeyAction::RestoreOrMinimize:
+        if (toplevel->maximized) {
+            set_toplevel_maximized(toplevel, false);
+        } else if (toplevel->snap_zone != SnapZone::None) {
+            set_toplevel_snapped(toplevel, SnapZone::None);
+        } else {
+            set_toplevel_minimized(toplevel, true);
         }
+        break;
+    case KeyAction::SnapLeft: set_toplevel_snapped(toplevel, SnapZone::Left); break;
+    case KeyAction::SnapRight: set_toplevel_snapped(toplevel, SnapZone::Right); break;
+    case KeyAction::SnapTop: set_toplevel_snapped(toplevel, SnapZone::TopHalf); break;
+    case KeyAction::SnapBottom: set_toplevel_snapped(toplevel, SnapZone::BottomHalf); break;
+    case KeyAction::SnapTopLeft: set_toplevel_snapped(toplevel, SnapZone::TopLeft); break;
+    case KeyAction::SnapTopRight: set_toplevel_snapped(toplevel, SnapZone::TopRight); break;
+    case KeyAction::SnapBottomLeft: set_toplevel_snapped(toplevel, SnapZone::BottomLeft); break;
+    case KeyAction::SnapBottomRight: set_toplevel_snapped(toplevel, SnapZone::BottomRight); break;
+    default: break;
+    }
+    return true;
+}
 
-        return t;
-    }();
-    return table;
+bool run_action(BiomeServer *server, KeyAction action) {
+    const int workspace = server->active_workspace;
+    switch (action) {
+    case KeyAction::WorkspacePrevious: switch_workspace(server, workspace - 1); return true;
+    case KeyAction::WorkspaceNext: switch_workspace(server, workspace + 1); return true;
+    case KeyAction::MoveToWorkspacePrevious: switch_workspace_with_window(server, workspace - 1); return true;
+    case KeyAction::MoveToWorkspaceNext: switch_workspace_with_window(server, workspace + 1); return true;
+    case KeyAction::Workspace1: switch_workspace(server, 0); return true;
+    case KeyAction::Workspace2: switch_workspace(server, 1); return true;
+    case KeyAction::Workspace3: switch_workspace(server, 2); return true;
+    case KeyAction::Workspace4: switch_workspace(server, 3); return true;
+    default: return run_window_action(server, action);
+    }
 }
 
 } // namespace
+
+void keybindings_reload(BiomeServer *server, const BiomeConfig &config) {
+    std::vector<BiomeKeybinding> &builtin = server->keys->builtin;
+    builtin.clear();
+#ifdef BIOME_DEV_BUILD
+    // Ends the whole session; dev builds only.
+    builtin.push_back({ParsedTrigger{WLR_MODIFIER_ALT, XKB_KEY_Escape}, [](BiomeServer *server, uint32_t) {
+        wl_display_terminate(server->display);
+        return true;
+    }});
+#endif
+    for (const ActionBinding &binding : resolve_keybindings(config)) {
+        builtin.push_back({binding.trigger, [action = binding.action](BiomeServer *server, uint32_t) {
+            return run_action(server, action);
+        }});
+    }
+}
+
+void interrupt_modifier_tap(BiomeServer *server, bool consumed) {
+    server->keys->tap.interrupt(consumed);
+}
 
 bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keycode,
         xkb_keysym_t sym, xkb_keysym_t level0, xkb_keysym_t fallback, uint32_t modifiers) {
@@ -230,7 +270,7 @@ bool handle_key_press(BiomeServer *server, wlr_keyboard *keyboard, uint32_t keyc
 
     // Exact keysym/level0 match wins over Latin fallback; built-ins win over portal bindings.
     auto dispatch = [&](xkb_keysym_t fb) {
-        for (const BiomeKeybinding &entry : builtin_keybindings()) {
+        for (const BiomeKeybinding &entry : server->keys->builtin) {
             if (trigger_matches(entry.trigger, sym, level0, modifiers, fb)) {
                 // Record before invoke so synchronous focus changes (workspace
                 // switch) omit this key in keys_for_enter().
@@ -362,11 +402,14 @@ void remove_session_keybindings(BiomeServer *server, const QString &owner) {
 }
 
 bool trigger_in_use(BiomeServer *server, const ParsedTrigger &trigger) {
+    if (trigger_reserved(trigger)) {
+        return true;
+    }
     const auto same = [&](const ParsedTrigger &other) {
         return other.keysym == trigger.keysym
             && (other.modmask & kMatchableModifierMask) == (trigger.modmask & kMatchableModifierMask);
     };
-    for (const BiomeKeybinding &entry : builtin_keybindings()) {
+    for (const BiomeKeybinding &entry : server->keys->builtin) {
         if (same(entry.trigger)) {
             return true;
         }

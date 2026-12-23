@@ -12,8 +12,10 @@
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vchord <ctrl-alt-2|ctrl-alt-f1|ctrl-alt-k|alt-tab|alt-tab-quick|alt-tab-esc|logo-tap>  send
+//   vchord <ctrl-alt-2|ctrl-alt-f1|ctrl-alt-k|alt-tab|alt-tab-quick|alt-tab-esc|logo-tap|
+//          logo-up|logo-down|logo-left|logo-right|alt-f4|alt-space>  send
 //        a chord via virtual-keyboard-unstable-v1
+//   super-drag <left|right>  move the pointer 100,50 with Super and that button held
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
@@ -597,9 +599,13 @@ static void xdg_configure(void *d, struct xdg_surface *s, uint32_t serial) {
 }
 static const struct xdg_surface_listener xdg_surface_listener = {xdg_configure};
 static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *st) {
-    (void)d; (void)t; (void)w; (void)h; (void)st;
+    (void)d; (void)t; (void)st;
+    say("toplevel-size %dx%d", w, h);
 }
-static void tl_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; }
+static void tl_close(void *d, struct xdg_toplevel *t) {
+    (void)d; (void)t;
+    say("toplevel-close");
+}
 static const struct xdg_toplevel_listener toplevel_listener = {tl_configure, tl_close};
 
 static void wait_configure(struct wl_surface *s) {
@@ -1132,33 +1138,80 @@ static int run_vkey(uint32_t keycode, int hold) {
     return 0;
 }
 
+static const char chord_keymap[] =
+    "xkb_keymap {\n"
+    "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <AC08> = 45; <LALT> = 64; <SPCE> = 65; <FK01> = 67; <FK04> = 70; <UP> = 111; <LEFT> = 113; <RGHT> = 114; <DOWN> = 116; <LWIN> = 133; };\n"
+    "xkb_types {\n"
+    "  type \"ONE_LEVEL\" { modifiers = none; };\n"
+    "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
+    "};\n"
+    "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
+    "xkb_symbols {\n"
+    "  key <ESC> { [ Escape ] };\n"
+    "  key <AE02> { [ 2 ] };\n"
+    "  key <TAB> { [ Tab ] };\n"
+    "  key <LCTL> { [ Control_L ] };\n"
+    "  key <AC08> { [ k ] };\n"
+    "  key <LALT> { [ Alt_L ] };\n"
+    "  key <FK01> { type = \"CTRL+ALT\", [ F1, XF86Switch_VT_1 ] };\n"
+    "  key <LWIN> { [ Super_L ] };\n"
+    "  key <SPCE> { [ space ] };\n"
+    "  key <FK04> { [ F4 ] };\n"
+    "  key <UP> { [ Up ] };\n"
+    "  key <LEFT> { [ Left ] };\n"
+    "  key <RGHT> { [ Right ] };\n"
+    "  key <DOWN> { [ Down ] };\n"
+    "  modifier_map Control { <LCTL> };\n"
+    "  modifier_map Mod1 { <LALT> };\n"
+    "  modifier_map Mod4 { <LWIN> };\n"
+    "};\n"
+    "};\n";
+
+static struct zwp_virtual_keyboard_v1 *create_chord_keyboard(void) {
+    int fd = memfd_create("vkeymap", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, chord_keymap, sizeof(chord_keymap)) != (ssize_t)sizeof(chord_keymap)) {
+        exit(2);
+    }
+    struct zwp_virtual_keyboard_v1 *vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
+    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(chord_keymap));
+    close(fd);
+    wl_display_roundtrip(display);
+    usleep(50000);
+    return vk;
+}
+
+static int run_super_drag(const char *which) {
+    if (!vk_manager || !vp_manager || !seat) {
+        fprintf(stderr, "virtual input globals missing\n");
+        return 1;
+    }
+    const uint32_t button = !strcmp(which, "right") ? 273 : 272;
+    struct zwp_virtual_keyboard_v1 *vk = create_chord_keyboard();
+    struct zwlr_virtual_pointer_v1 *vp = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vp_manager, seat);
+    zwlr_virtual_pointer_v1_motion_absolute(vp, 1, 510, 510, 1000, 1000);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwp_virtual_keyboard_v1_key(vk, 1, 125, WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_modifiers(vk, 64, 0, 0, 0);
+    zwlr_virtual_pointer_v1_button(vp, 2, button, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_motion(vp, 3, wl_fixed_from_int(100), wl_fixed_from_int(50));
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_button(vp, 4, button, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwp_virtual_keyboard_v1_key(vk, 5, 125, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+    wl_display_roundtrip(display);
+    zwlr_virtual_pointer_v1_destroy(vp);
+    zwp_virtual_keyboard_v1_destroy(vk);
+    wl_display_roundtrip(display);
+    return 0;
+}
+
 static int run_vchord(const char *chord) {
     if (!vk_manager || !seat) {
         fprintf(stderr, "virtual-keyboard global missing\n");
         return 1;
     }
-    static const char keymap[] =
-        "xkb_keymap {\n"
-        "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <AC08> = 45; <LALT> = 64; <FK01> = 67; <LWIN> = 133; };\n"
-        "xkb_types {\n"
-        "  type \"ONE_LEVEL\" { modifiers = none; };\n"
-        "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
-        "};\n"
-        "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
-        "xkb_symbols {\n"
-        "  key <ESC> { [ Escape ] };\n"
-        "  key <AE02> { [ 2 ] };\n"
-        "  key <TAB> { [ Tab ] };\n"
-        "  key <LCTL> { [ Control_L ] };\n"
-        "  key <AC08> { [ k ] };\n"
-        "  key <LALT> { [ Alt_L ] };\n"
-        "  key <FK01> { type = \"CTRL+ALT\", [ F1, XF86Switch_VT_1 ] };\n"
-        "  key <LWIN> { [ Super_L ] };\n"
-        "  modifier_map Control { <LCTL> };\n"
-        "  modifier_map Mod1 { <LALT> };\n"
-        "  modifier_map Mod4 { <LWIN> };\n"
-        "};\n"
-        "};\n";
     uint32_t keycode = 0;
     uint32_t mods = 12; // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
     uint32_t then = 0;  // second key pressed while still holding mods
@@ -1181,6 +1234,24 @@ static int run_vchord(const char *chord) {
     } else if (!strcmp(chord, "alt-tab")) {
         keycode = 15; // KEY_TAB
         mods = 8; // WLR_MODIFIER_ALT
+    } else if (!strcmp(chord, "logo-up")) {
+        keycode = 103;
+        mods = 64;
+    } else if (!strcmp(chord, "logo-down")) {
+        keycode = 108;
+        mods = 64;
+    } else if (!strcmp(chord, "logo-left")) {
+        keycode = 105;
+        mods = 64;
+    } else if (!strcmp(chord, "logo-right")) {
+        keycode = 106;
+        mods = 64;
+    } else if (!strcmp(chord, "alt-f4")) {
+        keycode = 62;
+        mods = 8;
+    } else if (!strcmp(chord, "alt-space")) {
+        keycode = 57;
+        mods = 8;
     } else if (!strcmp(chord, "logo-tap")) {
         keycode = 125; // KEY_LEFTMETA
         mods = 64; // WLR_MODIFIER_LOGO
@@ -1189,15 +1260,7 @@ static int run_vchord(const char *chord) {
         fprintf(stderr, "unknown chord %s\n", chord);
         return 2;
     }
-    int fd = memfd_create("vkeymap", MFD_CLOEXEC);
-    if (fd < 0 || write(fd, keymap, sizeof(keymap)) != (ssize_t)sizeof(keymap)) {
-        return 2;
-    }
-    struct zwp_virtual_keyboard_v1 *vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
-    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(keymap));
-    close(fd);
-    wl_display_roundtrip(display);
-    usleep(50000);
+    struct zwp_virtual_keyboard_v1 *vk = create_chord_keyboard();
     if (bare_mod_tap) {
         zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
         zwp_virtual_keyboard_v1_key(vk, 1, keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -2150,6 +2213,9 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "vchord")) {
         return run_vchord(argc > 2 ? argv[2] : "");
+    }
+    if (!strcmp(mode, "super-drag")) {
+        return run_super_drag(argc > 2 ? argv[2] : "left");
     }
     if (!strcmp(mode, "vptr")) {
         const char *out = argc > 2 ? argv[2] : NULL;

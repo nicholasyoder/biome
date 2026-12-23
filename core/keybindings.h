@@ -16,9 +16,22 @@
 #include <functional>
 #include <optional>
 
-// Owns the portal bindings and held-key state (server->keys).
+class BiomeConfig;
+
+// Owns the bindings and held-key state (server->keys).
 void keybindings_init(BiomeServer *server);
 void keybindings_finish(BiomeServer *server);
+
+// Rebuilds the built-in bindings from [Keybindings] (core/keybinding_table.h).
+void keybindings_reload(BiomeServer *server, const BiomeConfig &config);
+
+// True while locked, behind an exclusive overlay, or while the focused surface
+// holds an active keyboard-shortcuts inhibitor.
+bool shortcuts_suppressed(BiomeServer *server);
+
+// A pointer press while a modifier is held: its release is no longer a tap.
+// consumed: Biome swallowed the press.
+void interrupt_modifier_tap(BiomeServer *server, bool consumed);
 
 struct BiomeKeybinding {
     ParsedTrigger trigger;
@@ -54,7 +67,7 @@ void add_portal_keybinding(BiomeServer *server, const QString &owner, ParsedTrig
     std::function<void()> release);
 void remove_session_keybindings(BiomeServer *server, const QString &owner);
 
-// True if a built-in or portal binding already uses this trigger.
+// True if the switcher, a built-in or a portal binding already uses this trigger.
 bool trigger_in_use(BiomeServer *server, const ParsedTrigger &trigger);
 
 // Records a physical key whose press Biome consumed outside handle_key_press()

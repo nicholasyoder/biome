@@ -228,6 +228,13 @@ uint32_t modifier_bit_for_keysym(xkb_keysym_t sym) {
     }
 }
 
+void ModifierTap::interrupt(bool consumed) {
+    if (candidate != 0) {
+        interrupted = true;
+        forwarded |= !consumed;
+    }
+}
+
 ModifierTap::Result ModifierTap::step(xkb_keysym_t sym, uint32_t modifiers, bool pressed, bool consumed) {
     // wlroots emits the key before applying it to xkb_state, so patch in this key's own bit.
     const uint32_t own_bit = modifier_bit_for_keysym(sym);
@@ -242,8 +249,7 @@ ModifierTap::Result ModifierTap::step(xkb_keysym_t sym, uint32_t modifiers, bool
             *this = ModifierTap{mods, false, false};
         } else if (candidate != 0) {
             // Another key or modifier mid-hold: a combo, not a tap.
-            interrupted = true;
-            forwarded |= !consumed;
+            interrupt(consumed);
         }
         return {};
     }

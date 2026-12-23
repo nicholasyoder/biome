@@ -2,6 +2,7 @@
 
 #include "core/cursor.h"
 
+#include "core/keybindings.h"
 #include "core/pointer_constraints.h"
 #include "core/touch.h"
 #include "desktop/decoration_bridge.h"
@@ -538,7 +539,60 @@ void focus_for_press(BiomeServer *server, BiomeToplevel *toplevel, wlr_surface *
     focus_toplevel(toplevel);
 }
 
+// Super+left moves and Super+right resizes the window under the pointer.
+// True if the press was taken.
+static bool begin_super_drag(BiomeServer *server, uint32_t button) {
+    if ((button != BTN_LEFT && button != BTN_RIGHT) || server->grab.mode != BiomeCursorMode::Passthrough ||
+            server->seat->drag != nullptr || server->seat->pointer_state.button_count > 0 ||
+            server->constraints.active != nullptr || shortcuts_suppressed(server)) {
+        return false;
+    }
+    wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+    if (keyboard == nullptr ||
+            (wlr_keyboard_get_modifiers(keyboard) & kMatchableModifierMask) != WLR_MODIFIER_LOGO) {
+        return false;
+    }
+    const double lx = server->cursor->x, ly = server->cursor->y;
+    double sx, sy;
+    wlr_surface *surface = nullptr;
+    BiomeToplevel *toplevel = desktop_toplevel_at(server, lx, ly, &surface, &sx, &sy);
+    if (toplevel == nullptr) {
+        biome_decoration::Region region = biome_decoration::Region::None;
+        toplevel = decoration_toplevel_at(server, lx, ly, &region);
+    }
+    if (toplevel == nullptr || toplevel->fullscreen) {
+        return false;
+    }
+
+    interrupt_modifier_tap(server, true);
+    server->grab.super_button = button;
+    focus_for_press(server, toplevel, toplevel_surface(toplevel));
+    wlr_seat_pointer_notify_clear_focus(server->seat);
+    if (button == BTN_LEFT) {
+        begin_interactive(toplevel, BiomeCursorMode::Move, 0, false);
+        cursor_set_xcursor(server, "grabbing");
+    } else if (!toplevel->maximized) {
+        wlr_box frame;
+        toplevel_get_frame_box(toplevel, &frame);
+        const bool left = lx < frame.x + frame.width / 2.0;
+        const bool top = ly < frame.y + frame.height / 2.0;
+        begin_interactive(toplevel, BiomeCursorMode::Resize,
+            (left ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) | (top ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM), false);
+        cursor_set_xcursor(server, left == top ? "nwse-resize" : "nesw-resize");
+    }
+    return true;
+}
+
 static void cursor_button(BiomeServer *server, uint32_t time_msec, uint32_t button, bool pressed) {
+    if (server->grab.super_button != 0) {
+        if (!pressed && button == server->grab.super_button) {
+            server->grab.super_button = 0;
+            snap_drag_finish(server);
+            reset_cursor_mode(server);
+            cursor_rebase(server);
+        }
+        return;
+    }
     if (pressed && touch_identify_dismiss(server)) {
         server->grab.swallow_release = true;
         return;
@@ -557,6 +611,12 @@ static void cursor_button(BiomeServer *server, uint32_t time_msec, uint32_t butt
     if (server->grab.swallow_release && !pressed) {
         server->grab.swallow_release = false;
         return;
+    }
+    if (pressed) {
+        if (begin_super_drag(server, button)) {
+            return;
+        }
+        interrupt_modifier_tap(server, false);
     }
     wlr_seat_pointer_notify_button(server->seat, time_msec, button,
         pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);

@@ -163,6 +163,8 @@ struct BiomeGrab {
     // Started from the window menu: no button is held, so the next press ends it.
     bool from_menu = false;
     bool swallow_release = false;
+    // Button of a Super+drag still held; its press never reached a client. 0 = none.
+    uint32_t super_button = 0;
 };
 
 // Drag-to-edge snapping (desktop/toplevel.cpp). A zone activates after the

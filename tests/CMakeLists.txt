@@ -41,6 +41,16 @@ target_include_directories(trigger_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(trigger_test PRIVATE PkgConfig::WLROOTS PkgConfig::XKBCOMMON Qt6::Core)
 add_test(NAME trigger COMMAND trigger_test)
 
+add_executable(keybinding_table_test
+    keybinding_table_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/config.cpp
+    ${CMAKE_SOURCE_DIR}/core/keybinding_table.cpp
+    ${CMAKE_SOURCE_DIR}/core/trigger.cpp
+)
+target_include_directories(keybinding_table_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(keybinding_table_test PRIVATE PkgConfig::WLROOTS PkgConfig::XKBCOMMON Qt6::Core)
+add_test(NAME keybinding_table COMMAND keybinding_table_test)
+
 add_executable(touch_map_test
     touch_map_test.cpp
     ${CMAKE_SOURCE_DIR}/core/touch_map.cpp
@@ -162,7 +172,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale)
+    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts wm-hotkeys supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})
