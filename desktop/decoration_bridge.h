@@ -65,6 +65,9 @@ void decoration_finish(BiomeServer *server);
 // Drops server->decor's (dereferenced) pointers to a dying toplevel.
 void clear_decoration_tracking(BiomeServer *server, BiomeToplevel *toplevel);
 
+// Opens the window menu at the frame's top-left, under the titlebar.
+void open_window_menu(BiomeToplevel *toplevel);
+
 // Opens the snap-layout menu (window_menu_open_snap) under the pointer, hanging
 // off the titlebar. armed: the button is still held, so releasing over an item picks it.
 void open_snap_menu(BiomeToplevel *toplevel, bool armed);

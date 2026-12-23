@@ -6,9 +6,10 @@ design detail, and `docs/history.md` for the original build-out and rationale.
 
 ## Local Install Layout (dev machine)
 
-Build into `build/` (`cmake --build build`). Needs Forest's `ForestTheme` package: this machine has it only in the staging prefix, so `build/` is configured with `-DCMAKE_PREFIX_PATH=/opt/forest-build/usr` (cached; rerun forest's `install_to_staging.sh` if the library changes). Two binaries, deliberately different:
+Build into `build/` (`cmake --build build`). Needs Forest's `ForestTheme` package: this machine has it only in the staging prefix, so `build/` is configured with `-DCMAKE_PREFIX_PATH=/opt/forest-build/usr` (cached; rerun forest's `install_to_staging.sh` if the library changes). Two binaries, deliberately different, plus one data file:
 
 - **Session:** `/usr/bin/biome` is a symlink to `build/core/biome`, so a rebuild takes effect at the next login. `startforest-wayland` runs it.
+- **Hotkey list for Forest's settings:** `~/.local/share/compositor-keybindings` is a symlink to `build/compositor-keybindings` (not in `/usr/share`, where it would clash with the RPM).
 - **Greeter:** `/usr/local/bin/biome-greeter` is a static copy (`sudo install -m755 build/core/biome /usr/local/bin/biome-greeter`), refreshed by hand only when wanted. greetd's user can't exec out of `$HOME`, and `install` gives it the `bin_t` SELinux label (a `cp` from home keeps `user_home_t` and fails).
 
 greetd is started via the `greetd.service.d/50-forest.conf` drop-in with `--config /etc/forest/greetd.toml` (not `/etc/greetd/config.toml`, which is unused); its command is `/usr/local/bin/biome-greeter -s /usr/bin/forest-greeter`.

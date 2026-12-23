@@ -55,6 +55,8 @@ add_executable(biome
     input.cpp
     keybindings.h
     keybindings.cpp
+    keybinding_table.h
+    keybinding_table.cpp
     trigger.h
     trigger.cpp
     cursor.h
@@ -104,3 +106,16 @@ target_link_libraries(biome PRIVATE
 )
 
 install(TARGETS biome RUNTIME DESTINATION bin)
+
+# Describes the built-in key actions for a shell's settings UI.
+add_executable(biome_keybinding_table_gen keybinding_table_gen.cpp keybinding_table.cpp trigger.cpp config.cpp)
+target_include_directories(biome_keybinding_table_gen PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(biome_keybinding_table_gen PRIVATE PkgConfig::WLROOTS PkgConfig::XKBCOMMON Qt6::Core)
+set(BIOME_KEYBINDINGS_JSON ${CMAKE_BINARY_DIR}/compositor-keybindings/biome.json)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/compositor-keybindings)
+add_custom_command(OUTPUT ${BIOME_KEYBINDINGS_JSON}
+    COMMAND biome_keybinding_table_gen ${BIOME_KEYBINDINGS_JSON}
+    DEPENDS biome_keybinding_table_gen
+    VERBATIM)
+add_custom_target(biome_keybindings_json ALL DEPENDS ${BIOME_KEYBINDINGS_JSON})
+install(FILES ${BIOME_KEYBINDINGS_JSON} DESTINATION /usr/share/compositor-keybindings)

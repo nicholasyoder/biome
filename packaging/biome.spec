@@ -55,6 +55,8 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_mandir}/man1/biome.1*
 %dir %{_sysconfdir}/biome
 %dir %{_sysconfdir}/biome/conf.d
+%dir %{_datadir}/compositor-keybindings
+%{_datadir}/compositor-keybindings/biome.json
 %{_datadir}/xdg-desktop-portal/biome-portals.conf
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 

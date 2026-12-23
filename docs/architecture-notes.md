@@ -65,6 +65,28 @@ true (left unadvertised on pixman or backends without timeline sync).
 - **ScanoutSnapshot fades fall back to Opacity** on HDR outputs: the snapshot
   is already PQ-encoded and would be converted again.
 
+## Configurable built-ins (`core/keybinding_table.{h,cpp}`)
+
+The set of actions is fixed; only their triggers are configurable, via
+`[Keybindings] <id>=<trigger>` (empty unbinds, live-reloaded). One table feeds
+both the bindings and, through a build-time generator, the installed
+`/usr/share/compositor-keybindings/biome.json`, which tells any shell's
+settings app what it can rebind and where to write it:
+
+- `service`: bus name owned while this compositor runs, so a shell can ignore
+  the file otherwise.
+- `config` (relative to `$XDG_CONFIG_HOME`) and `group`: where overrides go.
+  `dropins`: directory whose `*.conf` override the defaults.
+- `actions`: `id`, `description`, default `trigger` (empty = unbound).
+  `reserved`: fixed triggers (Alt+Tab).
+
+GNOME's `gnome-control-center/keybindings` XML is the precedent. Action ids are
+config keys, so never rename one. Window actions apply to `activated_toplevel`;
+with none (a panel has focus) the key goes to the client.
+
+Super+left/right-drag moves/resizes and isn't configurable. The press never
+reaches the client, and any pointer press cancels a pending bare-Super tap.
+
 ## Keyboard shortcuts inhibit (`core/input.cpp`, `core/keybindings.cpp`)
 
 `wlr_keyboard_shortcuts_inhibit_v1_create()` activates every new inhibitor
@@ -445,6 +467,9 @@ Forest depends on. Open ones (bugs, spec gaps slated for removal) live in
 - **Bare-modifier triggers in the GlobalShortcuts backend.** A lone
   `LOGO` (etc.) fires on an uninterrupted tap; not in the shortcuts-spec
   grammar, so Forest's Meta menu hotkey won't bind on other backends.
+- **`compositor-keybindings/biome.json`** describes the rebindable built-ins
+  (see "Configurable built-ins"); no standard covers this. Forest hides that
+  settings section without it.
 - **Layer-shell fades keyed by namespace** (`[LayerShell]` config,
   `core/fade_config.h`). Compositor-side animation picked by client
   namespace; Hyprland's `layerrule` is the precedent. The shell's package

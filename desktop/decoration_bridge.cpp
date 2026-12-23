@@ -424,13 +424,9 @@ static void handle_decoration_click(BiomeToplevel *toplevel, biome_decoration::R
         // on the first real motion instead, in process_cursor_move.
         begin_interactive(toplevel, BiomeCursorMode::Move, 0, false);
         break;
-    case Region::Icon: {
-        wlr_box frame;
-        toplevel_get_frame_box(toplevel, &frame);
-        int titlebar = decoration_titlebar_height(toplevel, toplevel->maximized);
-        window_menu_open(toplevel, frame.x, frame.y + titlebar, titlebar);
+    case Region::Icon:
+        open_window_menu(toplevel);
         break;
-    }
     case Region::ResizeN:
         begin_interactive(toplevel, BiomeCursorMode::Resize, WLR_EDGE_TOP, false);
         break;
@@ -467,6 +463,13 @@ static void handle_decoration_click(BiomeToplevel *toplevel, biome_decoration::R
     case Region::None:
         break;
     }
+}
+
+void open_window_menu(BiomeToplevel *toplevel) {
+    wlr_box frame;
+    toplevel_get_frame_box(toplevel, &frame);
+    int titlebar = decoration_titlebar_height(toplevel, toplevel->maximized);
+    window_menu_open(toplevel, frame.x, frame.y + titlebar, titlebar);
 }
 
 void open_snap_menu(BiomeToplevel *toplevel, bool armed) {

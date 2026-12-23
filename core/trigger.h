@@ -86,4 +86,6 @@ struct ModifierTap {
     };
     // `modifiers` is the mask before this event; `consumed`: Biome swallowed this press.
     Result step(xkb_keysym_t sym, uint32_t modifiers, bool pressed, bool consumed);
+    // A pointer press mid-hold also makes it a combo; consumed as in step().
+    void interrupt(bool consumed);
 };

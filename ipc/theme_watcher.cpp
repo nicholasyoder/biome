@@ -4,6 +4,7 @@
 
 // Before any Qt header: wlroots uses `slots` as a field name.
 #include "core/input.h"
+#include "core/keybindings.h"
 #include "core/server.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/toplevel.h"
@@ -72,6 +73,7 @@ struct BiomeThemeWatcher {
     void reload_biome_conf() {
         const BiomeConfig fresh = load_biome_config();
         input_reload_touchpad_config(server, fresh);
+        keybindings_reload(server, fresh);
         const QString new_dir = fresh.value(QStringLiteral("Theme/dir")).toString();
         const QString new_name = fresh.value(QStringLiteral("Theme/name")).toString();
         const QColor new_accent(fresh.value(QStringLiteral("Theme/accent")).toString());
