@@ -43,8 +43,6 @@ session logs or design discussion.
 
 - **Touchpad gestures.** 3-finger swipes respecting
   `keyboard-shortcuts-inhibit` and session lock.
-- **12-column snapping.** Column widths beyond today's halves and quarters, as
-  new `[Keybindings]` actions.
 - **Tablet input (`tablet-v2`).** Pen/stylus support (`cursor.cpp` notes this
   explicitly). Affects Krita/GIMP and 2-in-1 hardware.
 - **IME / text input (`text-input-v3`, `input-method-unstable-v1`).** CJK
@@ -55,11 +53,14 @@ session logs or design discussion.
   `ext-image-copy-capture`) and add a CPU-pixman fractional-scale 1:1
   sharpness check across scales `1`–`2`.
 
-## 0.9.0 — decoration size (with Forest 0.17.0)
+## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 
 - **Decoration size.** `[Theme]` scale and text scale in `Biome.conf`, passed to `foresttheme`'s CSS
   scaling, so decorations and the switcher follow Forest's UI size (design in
   Forest's `docs/ui-size-and-profiles.md`).
+- **Multi-column snapping.** Column widths beyond today's halves and quarters,
+  reachable both by dragging a window (new snap zones with preview) and through
+  new `[Keybindings]` actions.
 
 ## Later (unscheduled)
 
