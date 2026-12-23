@@ -4,6 +4,7 @@
 
 #include "core/cursor.h"
 #include "core/keybindings.h"
+#include "core/tablet.h"
 #include "core/touch.h"
 #include "core/touchpad_config.h"
 #include "desktop/idle.h"
@@ -581,6 +582,12 @@ static void server_new_input(wl_listener *listener, void *data) {
         break;
     case WLR_INPUT_DEVICE_TOUCH:
         touch_new_device(server, device);
+        break;
+    case WLR_INPUT_DEVICE_TABLET:
+        tablet_new_device(server, device);
+        break;
+    case WLR_INPUT_DEVICE_TABLET_PAD:
+        tablet_new_pad(server, device);
         break;
     default:
         break;

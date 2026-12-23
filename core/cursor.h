@@ -36,8 +36,8 @@ void reset_cursor_mode(BiomeServer *server);
 // Re-runs pointer focus/hover at the current position, e.g. after a warp.
 void cursor_rebase(BiomeServer *server);
 
-// A client-requested one (check_pointer_focus) follows a touch point instead
-// of the pointer when one is down on the toplevel.
+// A client-requested one (check_pointer_focus) follows a touch point or tablet
+// tool instead of the pointer when one is down on the toplevel.
 // check_pointer_focus should be true for client-requested moves/resizes
 // (xdg-shell/Xwayland request_move/request_resize - an unfocused client
 // could send these unprompted, so they're checked against actual pointer
@@ -50,10 +50,14 @@ void begin_interactive(BiomeToplevel *toplevel, BiomeCursorMode mode, uint32_t e
 // Shows a drag's icon at lx/ly; it removes itself when the icon goes.
 void drag_icon_create(BiomeServer *server, wlr_drag_icon *drag_icon, double lx, double ly);
 
-// Pointer emulation for touch (core/touch.cpp): a warp plus the usual motion
-// routing, and a left-button press/release.
+// Pointer emulation for touch and tablet tools: a warp plus the usual motion
+// routing, and a button press/release.
 void cursor_warp(BiomeServer *server, double lx, double ly, uint32_t time);
-void cursor_emulate_button(BiomeServer *server, uint32_t time_msec, bool pressed);
+void cursor_emulate_button(BiomeServer *server, uint32_t time_msec, uint32_t button, bool pressed);
+
+// Super+left moves and Super+right resizes the window under the cursor. True
+// if the press was taken; the release goes through cursor_emulate_button.
+bool cursor_begin_super_drag(BiomeServer *server, uint32_t button);
 
 // What a press on surface (null: empty space) does to keyboard focus and
 // xdg-activation; toplevel is its BiomeToplevel, if any.

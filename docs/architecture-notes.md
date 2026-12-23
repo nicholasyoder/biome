@@ -697,6 +697,27 @@ keyed by device name and matched by EDID serial, or connector + make/model
 without one. Chosen over a Forest settings control to keep touch mapping out of
 the Forest/Biome interface.
 
+## Tablets and pens (`core/tablet.cpp`)
+
+Same split as touch: a tool goes natively (`tablet-v2`) to the surface under it if
+its client binds the protocol and no compositor UI or grab owns input; otherwise
+it drives the pointer (tip = left, lower/upper barrel button = right/middle).
+Whichever got the first press keeps the tool until everything is released.
+
+- **Mapping:** a display tablet (libinput offers it calibration) is matched to an
+  output by `touch_pick_output`, without tap-to-identify. An opaque one spans the
+  layout and stays unmapped, since `wlr_cursor` rotates a mapped tablet's input
+  with its output.
+- **Pads** pair with a tablet by libinput device group and follow keyboard focus.
+- **Popups:** wlroots' `xdg_popup` grab ignores tablet tools, so a native press on
+  another client ends it explicitly.
+- **Lock** lifts every tool; the rest of a stroke in progress is dropped.
+- **Not supported:** drag-and-drop started by a native tool (wlroots has no tablet
+  drag), pad mode-switch feedback, and any user configuration.
+- **Testing:** `integration.tablet` fakes the devices in the shim. For the real
+  libinput path without hardware, create a pen with `uinput` in a VM (never the
+  host session). X11 Krita ignores pressure from a pen plugged in after it started.
+
 ## Touchpad configuration (`core/touchpad_config.{h,cpp}`, `core/input.cpp`)
 
 Physical pointer devices are tracked in `BiomeInput::pointers` and configured

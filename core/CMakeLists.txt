@@ -61,6 +61,8 @@ add_executable(biome
     trigger.cpp
     cursor.h
     cursor.cpp
+    tablet.h
+    tablet.cpp
     touch.h
     touch.cpp
     touch_map.h

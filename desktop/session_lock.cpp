@@ -7,6 +7,7 @@
 #include "core/cursor.h"
 #include "core/keybindings.h"
 #include "core/output.h"
+#include "core/tablet.h"
 #include "desktop/foreign_toplevel.h"
 #include "desktop/switcher.h"
 #include "desktop/workspace.h"
@@ -187,6 +188,7 @@ static void handle_new_session_lock(wl_listener *listener, void *data) {
     wlr_seat_keyboard_end_grab(server->seat);
     wlr_seat_touch_end_grab(server->seat);
     clear_keyboard_focus(server);
+    tablet_clear_focus(server);
     wlr_seat_pointer_notify_clear_focus(server->seat);
 
     wlr_scene_node_set_enabled(&server->layers.session_lock->node, true);

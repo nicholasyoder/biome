@@ -41,8 +41,6 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Tablet input (`tablet-v2`).** Pen/stylus support (`cursor.cpp` notes this
-  explicitly). Affects Krita/GIMP and 2-in-1 hardware.
 - **IME / text input (`text-input-v3`, `input-method-unstable-v1`).** CJK
   input method support and on-screen-keyboard text injection path.
 - **Headless Python functional harness & fractional-scale sharpness test.**

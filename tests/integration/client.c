@@ -3,6 +3,8 @@
 // Test client for run.sh. Prints progress lines to stdout for the driver.
 //   win <title> [remap|ssd|inhibit]  map an xdg toplevel (unmap/remap, SSD, or
 //                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor)
+//   tablet-win <title> [move]  win that binds tablet-v2 and logs its events; "move"
+//                         requests an interactive move on tip down
 //   panel                 exclusive-zone layer surface on every output
 //   overlay-dim           full-output overlay layer surface (namespace "overlay-dim")
 //   lock [drag-on-click]  lock; a lock surface per output; SIGUSR1 unlocks; logs enter/key
@@ -56,6 +58,7 @@
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "security-context-v1-client-protocol.h"
+#include "tablet-v2-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
@@ -121,6 +124,8 @@ static uint32_t layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCL
 static const char *mode;
 static int started;
 static struct wl_surface *window_surface;
+static uint32_t tablet_manager_name;
+static struct xdg_toplevel *window_toplevel;
 
 struct output {
     uint32_t global;
@@ -497,6 +502,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     if (!strcmp(iface, wl_compositor_interface.name)) {
         compositor_version = v;
         compositor = wl_registry_bind(r, name, &wl_compositor_interface, v < 6 ? v : 6);
+    } else if (!strcmp(iface, zwp_tablet_manager_v2_interface.name)) {
+        tablet_manager_name = name;
     } else if (!strcmp(iface, wl_shm_interface.name)) {
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
@@ -657,6 +664,7 @@ static void run_window(const char *title, int remap, int ssd, int inhibit) {
     struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
     xdg_surface_add_listener(xs, &xdg_surface_listener, NULL);
     struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+    window_toplevel = t;
     xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
     xdg_toplevel_set_title(t, title);
     if (ssd) {
@@ -694,6 +702,119 @@ static void run_window(const char *title, int remap, int ssd, int inhibit) {
     }
     say("ready");
 }
+
+static struct zwp_tablet_manager_v2 *tablet_manager;
+static int move_on_tip;
+
+static void tb_name(void *d, struct zwp_tablet_v2 *t, const char *n) { (void)d; (void)t; say("tablet %s", n); }
+static void tb_id(void *d, struct zwp_tablet_v2 *t, uint32_t v, uint32_t p) { (void)d; (void)t; (void)v; (void)p; }
+static void tb_path(void *d, struct zwp_tablet_v2 *t, const char *p) { (void)d; (void)t; (void)p; }
+static void tb_done(void *d, struct zwp_tablet_v2 *t) { (void)d; (void)t; }
+static void tb_removed(void *d, struct zwp_tablet_v2 *t) { (void)d; (void)t; say("tablet-removed"); }
+static const struct zwp_tablet_v2_listener tablet_listener = {tb_name, tb_id, tb_path, tb_done, tb_removed};
+
+static void tt_type(void *d, struct zwp_tablet_tool_v2 *t, uint32_t type) { (void)d; (void)t; say("tool type %#x", type); }
+static void tt_u64(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+static void tt_cap(void *d, struct zwp_tablet_tool_v2 *t, uint32_t c) { (void)d; (void)t; (void)c; }
+static void tt_done(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; }
+static void tt_removed(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; say("tool-removed"); }
+static void tt_in(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, struct zwp_tablet_v2 *tb, struct wl_surface *s) {
+    (void)d; (void)tb;
+    say("tool-in %s", surface_name(s));
+    zwp_tablet_tool_v2_set_cursor(t, serial, NULL, 0, 0);
+}
+static void tt_out(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; say("tool-out"); }
+static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) {
+    (void)d; (void)t;
+    say("tool-down");
+    if (move_on_tip) {
+        xdg_toplevel_move(window_toplevel, seat, serial);
+        wl_display_roundtrip(display);
+        say("moving");
+    }
+}
+static void tt_up(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; say("tool-up"); }
+static void tt_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t;
+    say("tool-motion %.0f,%.0f", wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void tt_pressure(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) { (void)d; (void)t; say("tool-pressure %u", p); }
+static void tt_distance(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) { (void)d; (void)t; (void)p; }
+static void tt_tilt(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t;
+    say("tool-tilt %.0f,%.0f", wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void tt_rotation(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t v) { (void)d; (void)t; (void)v; }
+static void tt_slider(void *d, struct zwp_tablet_tool_v2 *t, int32_t v) { (void)d; (void)t; (void)v; }
+static void tt_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t v, int32_t c) { (void)d; (void)t; (void)v; (void)c; }
+static void tt_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, uint32_t b, uint32_t st) {
+    (void)d; (void)t; (void)serial;
+    say("tool-button %u %s", b, st ? "pressed" : "released");
+}
+static void tt_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) { (void)d; (void)t; (void)time; }
+static const struct zwp_tablet_tool_v2_listener tool_listener = {
+    tt_type, tt_u64, tt_u64, tt_cap, tt_done, tt_removed, tt_in, tt_out, tt_down, tt_up, tt_motion, tt_pressure,
+    tt_distance, tt_tilt, tt_rotation, tt_slider, tt_wheel, tt_button, tt_frame};
+
+static void pr_source(void *d, struct zwp_tablet_pad_ring_v2 *r, uint32_t s) { (void)d; (void)r; (void)s; }
+static void pr_angle(void *d, struct zwp_tablet_pad_ring_v2 *r, wl_fixed_t a) {
+    (void)d; (void)r;
+    say("pad-ring %.0f", wl_fixed_to_double(a));
+}
+static void pr_stop(void *d, struct zwp_tablet_pad_ring_v2 *r) { (void)d; (void)r; }
+static void pr_frame(void *d, struct zwp_tablet_pad_ring_v2 *r, uint32_t t) { (void)d; (void)r; (void)t; }
+static const struct zwp_tablet_pad_ring_v2_listener ring_listener = {pr_source, pr_angle, pr_stop, pr_frame};
+
+static void pg_buttons(void *d, struct zwp_tablet_pad_group_v2 *g, struct wl_array *a) { (void)d; (void)g; (void)a; }
+static void pg_ring(void *d, struct zwp_tablet_pad_group_v2 *g, struct zwp_tablet_pad_ring_v2 *r) {
+    (void)d; (void)g;
+    zwp_tablet_pad_ring_v2_add_listener(r, &ring_listener, NULL);
+}
+static void pg_strip(void *d, struct zwp_tablet_pad_group_v2 *g, struct zwp_tablet_pad_strip_v2 *s) { (void)d; (void)g; (void)s; }
+static void pg_modes(void *d, struct zwp_tablet_pad_group_v2 *g, uint32_t m) { (void)d; (void)g; (void)m; }
+static void pg_done(void *d, struct zwp_tablet_pad_group_v2 *g) { (void)d; (void)g; }
+static void pg_switch(void *d, struct zwp_tablet_pad_group_v2 *g, uint32_t t, uint32_t s, uint32_t m) {
+    (void)d; (void)g; (void)t; (void)s; (void)m;
+}
+static const struct zwp_tablet_pad_group_v2_listener pad_group_listener = {pg_buttons, pg_ring, pg_strip, pg_modes,
+                                                                           pg_done, pg_switch};
+
+static void pd_group(void *d, struct zwp_tablet_pad_v2 *p, struct zwp_tablet_pad_group_v2 *g) {
+    (void)d; (void)p;
+    zwp_tablet_pad_group_v2_add_listener(g, &pad_group_listener, NULL);
+}
+static void pd_path(void *d, struct zwp_tablet_pad_v2 *p, const char *s) { (void)d; (void)p; (void)s; }
+static void pd_buttons(void *d, struct zwp_tablet_pad_v2 *p, uint32_t n) { (void)d; (void)p; say("pad buttons=%u", n); }
+static void pd_done(void *d, struct zwp_tablet_pad_v2 *p) { (void)d; (void)p; }
+static void pd_button(void *d, struct zwp_tablet_pad_v2 *p, uint32_t t, uint32_t b, uint32_t st) {
+    (void)d; (void)p; (void)t;
+    say("pad-button %u %s", b, st ? "pressed" : "released");
+}
+static void pd_enter(void *d, struct zwp_tablet_pad_v2 *p, uint32_t ser, struct zwp_tablet_v2 *t, struct wl_surface *s) {
+    (void)d; (void)p; (void)ser; (void)t;
+    say("pad-enter %s", surface_name(s));
+}
+static void pd_leave(void *d, struct zwp_tablet_pad_v2 *p, uint32_t ser, struct wl_surface *s) {
+    (void)d; (void)p; (void)ser; (void)s;
+    say("pad-leave");
+}
+static void pd_removed(void *d, struct zwp_tablet_pad_v2 *p) { (void)d; (void)p; say("pad-removed"); }
+static const struct zwp_tablet_pad_v2_listener pad_listener = {pd_group, pd_path, pd_buttons, pd_done, pd_button,
+                                                               pd_enter, pd_leave, pd_removed};
+
+static void ts_tablet(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_v2 *t) {
+    (void)d; (void)s;
+    zwp_tablet_v2_add_listener(t, &tablet_listener, NULL);
+}
+static void ts_tool(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)s;
+    zwp_tablet_tool_v2_add_listener(t, &tool_listener, NULL);
+}
+static void ts_pad(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_pad_v2 *p) {
+    (void)d; (void)s;
+    zwp_tablet_pad_v2_add_listener(p, &pad_listener, NULL);
+}
+static const struct zwp_tablet_seat_v2_listener tablet_seat_listener = {ts_tablet, ts_tool, ts_pad};
 
 static void print_workspaces(void) {
     for (int i = 0; i < nworkspaces; i++) {
@@ -2242,7 +2363,13 @@ int main(int argc, char **argv) {
         wl_display_roundtrip(display);
         return 0;
     }
-    if (!strcmp(mode, "win")) {
+    if (!strcmp(mode, "tablet-win")) {
+        move_on_tip = argc > 3 && !strcmp(argv[3], "move");
+        tablet_manager = wl_registry_bind(registry, tablet_manager_name, &zwp_tablet_manager_v2_interface, 1);
+        zwp_tablet_seat_v2_add_listener(zwp_tablet_manager_v2_get_tablet_seat(tablet_manager, seat),
+                                        &tablet_seat_listener, NULL);
+        run_window(argc > 2 ? argv[2] : "tablet-win", 0, 0, 0);
+    } else if (!strcmp(mode, "win")) {
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
                    argc > 3 && !strcmp(argv[3], "ssd"), argc > 3 && !strcmp(argv[3], "inhibit"));
     } else if (!strcmp(mode, "lock")) {

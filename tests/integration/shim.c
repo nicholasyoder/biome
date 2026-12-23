@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // LD_PRELOADed into biome by run.sh: adds a fake keyboard and polls
-// $XDG_RUNTIME_DIR for control files (key-<code>, kb2-key-<code>, unplug-<output>).
+// $XDG_RUNTIME_DIR for control files (key-<code>, kb2-key-<code>, unplug-<output>, and
+// pen: tablet commands, one per line - see run_pen_command).
 #define _GNU_SOURCE
 #define WLR_USE_UNSTABLE
 #include <dlfcn.h>
@@ -14,6 +15,8 @@
 #include <wlr/backend.h>
 #include <wlr/config.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/interfaces/wlr_tablet_pad.h>
+#include <wlr/interfaces/wlr_tablet_tool.h>
 #if WLR_HAS_VULKAN_RENDERER
 #include <wlr/render/vulkan.h>
 #endif
@@ -78,6 +81,100 @@ static void tap_on(struct wlr_keyboard *k, uint32_t key) {
     fprintf(stderr, "SHIM: typed key %u on %s\n", key, k->base.name);
 }
 
+static struct wlr_backend *main_backend;
+static struct wlr_tablet tablet;
+static struct wlr_tablet_tool pen;
+static struct wlr_tablet_pad pad;
+static struct wlr_tablet_pad_group pad_group;
+static const struct wlr_tablet_impl tablet_impl = {.name = "test-tablet"};
+static const struct wlr_tablet_pad_impl pad_impl = {.name = "test-pad"};
+static unsigned int pad_buttons[] = {0, 1}, pad_rings[] = {0};
+
+static void run_pen_command(const char *line) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint32_t now = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    double x = 0, y = 0, v = 0;
+    unsigned code = 0, down = 0;
+    if (!strcmp(line, "plug")) {
+        wlr_tablet_init(&tablet, &tablet_impl, "test-tablet");
+        tablet.width_mm = 200;
+        tablet.height_mm = 120;
+        wl_signal_emit_mutable(&main_backend->events.new_input, &tablet.base);
+        memset(&pen, 0, sizeof pen);
+        pen.type = WLR_TABLET_TOOL_TYPE_PEN;
+        pen.pressure = pen.tilt = true;
+        wl_signal_init(&pen.events.destroy);
+        wlr_tablet_pad_init(&pad, &pad_impl, "test-pad");
+        pad.button_count = 2;
+        pad.ring_count = 1;
+        pad_group = (struct wlr_tablet_pad_group){.button_count = 2, .buttons = pad_buttons,
+            .ring_count = 1, .rings = pad_rings, .mode_count = 1};
+        wl_list_insert(&pad.groups, &pad_group.link);
+        wl_signal_emit_mutable(&main_backend->events.new_input, &pad.base);
+    } else if (!strcmp(line, "unplug")) {
+        wl_signal_emit_mutable(&pen.events.destroy, &pen);
+        wlr_tablet_finish(&tablet);
+        wlr_tablet_pad_finish(&pad);
+    } else if (sscanf(line, "in %lf %lf", &x, &y) == 2) {
+        struct wlr_tablet_tool_proximity_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now,
+            .x = x, .y = y, .state = WLR_TABLET_TOOL_PROXIMITY_IN};
+        wl_signal_emit_mutable(&tablet.events.proximity, &ev);
+        wl_signal_emit_mutable(&pad.events.attach_tablet, &pen);
+    } else if (!strcmp(line, "out")) {
+        struct wlr_tablet_tool_proximity_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now,
+            .state = WLR_TABLET_TOOL_PROXIMITY_OUT};
+        wl_signal_emit_mutable(&tablet.events.proximity, &ev);
+    } else if (sscanf(line, "move %lf %lf", &x, &y) == 2) {
+        struct wlr_tablet_tool_axis_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now, .x = x, .y = y,
+            .updated_axes = WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y};
+        wl_signal_emit_mutable(&tablet.events.axis, &ev);
+    } else if (sscanf(line, "pressure %lf", &v) == 1) {
+        struct wlr_tablet_tool_axis_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now, .pressure = v,
+            .updated_axes = WLR_TABLET_TOOL_AXIS_PRESSURE};
+        wl_signal_emit_mutable(&tablet.events.axis, &ev);
+    } else if (sscanf(line, "tilt %lf %lf", &x, &y) == 2) {
+        struct wlr_tablet_tool_axis_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now, .tilt_x = x,
+            .tilt_y = y, .updated_axes = WLR_TABLET_TOOL_AXIS_TILT_X | WLR_TABLET_TOOL_AXIS_TILT_Y};
+        wl_signal_emit_mutable(&tablet.events.axis, &ev);
+    } else if (sscanf(line, "tip %u", &down) == 1) {
+        struct wlr_tablet_tool_tip_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now,
+            .state = down ? WLR_TABLET_TOOL_TIP_DOWN : WLR_TABLET_TOOL_TIP_UP};
+        wl_signal_emit_mutable(&tablet.events.tip, &ev);
+    } else if (sscanf(line, "button %u %u", &code, &down) == 2) {
+        struct wlr_tablet_tool_button_event ev = {.tablet = &tablet, .tool = &pen, .time_msec = now, .button = code,
+            .state = down ? WLR_BUTTON_PRESSED : WLR_BUTTON_RELEASED};
+        wl_signal_emit_mutable(&tablet.events.button, &ev);
+    } else if (sscanf(line, "pad-button %u %u", &code, &down) == 2) {
+        struct wlr_tablet_pad_button_event ev = {.time_msec = now, .button = code,
+            .state = down ? WLR_BUTTON_PRESSED : WLR_BUTTON_RELEASED};
+        wl_signal_emit_mutable(&pad.events.button, &ev);
+    } else if (sscanf(line, "pad-ring %lf", &v) == 1) {
+        struct wlr_tablet_pad_ring_event ev = {.time_msec = now, .position = v,
+            .source = WLR_TABLET_PAD_RING_SOURCE_FINGER};
+        wl_signal_emit_mutable(&pad.events.ring, &ev);
+    } else {
+        fprintf(stderr, "SHIM: bad pen command '%s'\n", line);
+        abort();
+    }
+    fprintf(stderr, "SHIM: pen %s\n", line);
+}
+
+static void poll_pen(void) {
+    char path[512], line[128];
+    snprintf(path, sizeof path, "%s/pen", dir ? dir : "");
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        return;
+    }
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = '\0';
+        run_pen_command(line);
+    }
+    fclose(f);
+    unlink(path);
+}
+
 static int consume(const char *name) {
     if (!dir) {
         dir = getenv("XDG_RUNTIME_DIR");
@@ -114,6 +211,7 @@ static int on_timer(void *data) {
             wlr_output_destroy(outputs[i].output);
         }
     }
+    poll_pen();
     if (consume("spam-gl-lost")) {
         for (int i = 0; i < 50; i++) {
             _wlr_log(WLR_ERROR, "[GLES2] GL_CONTEXT_LOST in glDrawArrays()");
@@ -368,6 +466,7 @@ bool wlr_backend_start(struct wlr_backend *backend) {
     done = 1;
     wl_list_remove(&new_output.link);
     dir = getenv("XDG_RUNTIME_DIR");
+    main_backend = backend;
     wlr_keyboard_init(&kb, &kb_impl, "test-kb");
     wl_signal_emit(&backend->events.new_input, &kb.base);
     wlr_keyboard_init(&kb2, &kb_impl, "test-kb-2");

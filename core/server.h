@@ -251,6 +251,23 @@ struct BiomeTouch {
     std::vector<int32_t> swallowed; // points consumed by the prompt
 };
 
+// core/tablet.cpp. As with touch, a tool goes natively to a surface that binds
+// tablet-v2 and drives the pointer everywhere else.
+struct BiomeTabletState {
+    BiomeServer *server = nullptr;
+    wlr_tablet_manager_v2 *manager = nullptr;
+    wl_listener axis = {};
+    wl_listener proximity = {};
+    wl_listener tip = {};
+    wl_listener button = {};
+    wl_listener layout_change = {};
+    wl_listener focus_change = {}; // keyboard focus, which pads follow
+    wl_list devices = {}; // BiomeTablet
+    wl_list tools = {}; // BiomeTabletTool
+    wl_list pads = {}; // BiomeTabletPad
+    struct BiomeTabletTool *grab_tool = nullptr; // driving a client-requested move/resize
+};
+
 // core/output.cpp: output hotplug and layout changes.
 struct BiomeOutputEvents {
     BiomeServer *server = nullptr;
@@ -433,6 +450,7 @@ struct BiomeServer {
     BiomeConstraints constraints;
     BiomeInput input;
     BiomeTouch touch;
+    BiomeTabletState tablet;
     BiomeOutputEvents output_events;
     BiomeOutputManagement output_mgmt;
     BiomeOutputPower output_power;
