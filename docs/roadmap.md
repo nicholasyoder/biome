@@ -58,8 +58,16 @@ session logs or design discussion.
   `ext-image-copy-capture`) and add a CPU-pixman fractional-scale 1:1
   sharpness check across scales `1`–`2`.
 
+## 0.9.0 — decoration size (with Forest 0.17.0)
+
+- **Decoration size.** `[Theme]` scale and text scale in `Biome.conf`, passed to `foresttheme`'s CSS
+  scaling, so decorations and the switcher follow Forest's UI size (design in
+  Forest's `docs/ui-size-and-profiles.md`).
+
 ## Later (unscheduled)
 
+- **Window buttons on the left (needs decision).** The order is fixed in
+  `frame_widget.cpp`; a theme property would keep it out of user configuration.
 - **Explicit window state and backend ops** ([detail](review-2026-11.md#toplevel-state)).
   One state-apply path instead of four; xdg/Xwayland ops table.
 - **Live `[Keyboard]` config reload.** Read XKB layout/variant/options and
