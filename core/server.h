@@ -268,6 +268,32 @@ struct BiomeTabletState {
     struct BiomeTabletTool *grab_tool = nullptr; // driving a client-requested move/resize
 };
 
+// core/text_input.cpp: text-input-v3 <-> input-method-v2 relay.
+struct BiomeGrabbedKey {
+    wlr_keyboard *keyboard = nullptr;
+    uint32_t keycode = 0;
+};
+
+struct BiomeTextInputRelay {
+    BiomeServer *server = nullptr;
+    wlr_text_input_manager_v3 *text_input_manager = nullptr;
+    wlr_input_method_manager_v2 *input_method_manager = nullptr;
+    wl_listener new_text_input = {};
+    wl_listener new_input_method = {};
+    wl_listener focus_change = {};
+    wl_list text_inputs = {}; // BiomeTextInput
+    struct BiomeTextInput *active = nullptr; // focused and enabled; implies input_method
+    // The seat's one input method (null if none is running) and its listeners.
+    wlr_input_method_v2 *input_method = nullptr;
+    wl_listener input_method_commit = {};
+    wl_listener input_method_destroy = {};
+    wl_listener grab_keyboard = {};
+    wl_listener grab_destroy = {};
+    wl_listener new_popup = {};
+    wl_list popups = {}; // BiomeInputPopup
+    std::vector<BiomeGrabbedKey> grabbed_keys; // held keys whose press went to the grab
+};
+
 // core/output.cpp: output hotplug and layout changes.
 struct BiomeOutputEvents {
     BiomeServer *server = nullptr;
@@ -376,6 +402,7 @@ BIOME_LISTENER_STRUCT(BiomePointer);
 BIOME_LISTENER_STRUCT(BiomeConstraints);
 BIOME_LISTENER_STRUCT(BiomeInput);
 BIOME_LISTENER_STRUCT(BiomeTouch);
+BIOME_LISTENER_STRUCT(BiomeTextInputRelay);
 BIOME_LISTENER_STRUCT(BiomeOutputEvents);
 BIOME_LISTENER_STRUCT(BiomeOutputManagement);
 BIOME_LISTENER_STRUCT(BiomeOutputPower);
@@ -451,6 +478,7 @@ struct BiomeServer {
     BiomeInput input;
     BiomeTouch touch;
     BiomeTabletState tablet;
+    BiomeTextInputRelay text_input;
     BiomeOutputEvents output_events;
     BiomeOutputManagement output_mgmt;
     BiomeOutputPower output_power;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // LD_PRELOADed into biome by run.sh: adds a fake keyboard and polls
-// $XDG_RUNTIME_DIR for control files (key-<code>, kb2-key-<code>, unplug-<output>, and
-// pen: tablet commands, one per line - see run_pen_command).
+// $XDG_RUNTIME_DIR for control files (key-<code>, down-<code>, up-<code>, kb2-key-<code>,
+// unplug-<output>, and pen: tablet commands, one per line - see run_pen_command).
 #define _GNU_SOURCE
 #define WLR_USE_UNSTABLE
 #include <dlfcn.h>
@@ -64,6 +64,19 @@ static void handle_new_output(struct wl_listener *l, void *data) {
             return;
         }
     }
+}
+
+static void press_on(struct wlr_keyboard *k, uint32_t key, int down) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    struct wlr_keyboard_key_event ev = {
+        .time_msec = (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000),
+        .keycode = key,
+        .update_state = true,
+        .state = down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED,
+    };
+    wlr_keyboard_notify_key(k, &ev);
+    fprintf(stderr, "SHIM: key %u %s\n", key, down ? "down" : "up");
 }
 
 static void tap_on(struct wlr_keyboard *k, uint32_t key) {
@@ -190,11 +203,19 @@ static int consume(const char *name) {
 static int on_timer(void *data) {
     (void)data;
     char name[128];
-    static const uint32_t keys[] = {1 /* Esc */, 30 /* A */, 58 /* Caps Lock */};
+    static const uint32_t keys[] = {1 /* Esc */, 28 /* Enter */, 30 /* A */, 48 /* B */, 58 /* Caps Lock */};
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         snprintf(name, sizeof name, "key-%u", keys[i]);
         if (consume(name)) {
             tap_on(&kb, keys[i]);
+        }
+        snprintf(name, sizeof name, "down-%u", keys[i]);
+        if (consume(name)) {
+            press_on(&kb, keys[i], 1);
+        }
+        snprintf(name, sizeof name, "up-%u", keys[i]);
+        if (consume(name)) {
+            press_on(&kb, keys[i], 0);
         }
         snprintf(name, sizeof name, "kb2-key-%u", keys[i]);
         if (consume(name)) {

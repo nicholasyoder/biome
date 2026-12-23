@@ -5,6 +5,7 @@
 #include "core/cursor.h"
 #include "core/keybindings.h"
 #include "core/output.h"
+#include "core/text_input.h"
 #include "desktop/app_icon.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/qt_buffer.h"
@@ -116,6 +117,7 @@ void toplevel_sync_position(BiomeToplevel *toplevel, int x, int y) {
 void toplevel_set_position(BiomeToplevel *toplevel, int x, int y) {
     wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
     foreign_toplevel_update_outputs(toplevel);
+    text_input_update_popups(toplevel->server);
 }
 
 void set_toplevel_focused(BiomeToplevel *toplevel, bool focused) {
@@ -218,7 +220,7 @@ void grant_keyboard_focus_to_non_toplevel(BiomeServer *server, wlr_surface *surf
         clear_focused_toplevel(server);
     }
     wlr_seat *seat = server->seat;
-    wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+    wlr_keyboard *keyboard = text_input_source_keyboard(server);
     uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP];
     const size_t num_keycodes = keys_for_enter(server, keyboard, keycodes);
     wlr_seat_keyboard_enter(seat, surface, keycodes, num_keycodes,
@@ -267,7 +269,7 @@ void focus_toplevel(BiomeToplevel *toplevel) {
     if (!from_own_popup) {
         clear_focused_toplevel(server);
     }
-    wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+    wlr_keyboard *keyboard = text_input_source_keyboard(server);
     restack_fullscreen_for_focus(toplevel);
     wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
     wl_list_remove(&toplevel->link);

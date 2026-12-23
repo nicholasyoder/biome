@@ -19,3 +19,6 @@ void input_update_seat_capabilities(BiomeServer *server);
 
 // Re-parses [Touchpad] from `config` and reapplies to connected touchpads if changed.
 void input_reload_touchpad_config(BiomeServer *server, const BiomeConfig &config);
+
+// Layout position of a surface's top-left corner; false if it isn't in an enabled scene tree.
+bool surface_layout_origin(BiomeServer *server, wlr_surface *surface, double *x, double *y);

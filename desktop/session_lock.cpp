@@ -8,6 +8,7 @@
 #include "core/keybindings.h"
 #include "core/output.h"
 #include "core/tablet.h"
+#include "core/text_input.h"
 #include "desktop/foreign_toplevel.h"
 #include "desktop/switcher.h"
 #include "desktop/workspace.h"
@@ -29,7 +30,7 @@ static bool is_mapped_lock_surface(wlr_surface *surface) {
 // Raw enter, not notify_enter: a client's xdg_popup grab (wlroots doesn't check its
 // serial) has a no-op enter and would keep focus.
 static void enter_lock_surface(BiomeServer *server, wlr_surface *surface) {
-    wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+    wlr_keyboard *keyboard = text_input_source_keyboard(server);
     uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP];
     const size_t num_keycodes = keys_for_enter(server, keyboard, keycodes);
     wlr_seat_keyboard_enter(server->seat, surface, keycodes, num_keycodes,

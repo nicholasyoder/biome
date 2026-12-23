@@ -5,6 +5,7 @@
 #include "core/keybindings.h"
 #include "core/pointer_constraints.h"
 #include "core/tablet.h"
+#include "core/text_input.h"
 #include "core/touch.h"
 #include "desktop/decoration_bridge.h"
 #include "desktop/idle.h"
@@ -530,7 +531,11 @@ void focus_for_press(BiomeServer *server, BiomeToplevel *toplevel, wlr_surface *
         bool unwanted_layer_focus = layer_surface != nullptr &&
             layer_surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
 
-        if ((!unmanaged_xwayland || server->session_locked) && !unwanted_popup_focus && !unwanted_layer_focus) {
+        // Clicking a candidate must not take focus from the text field.
+        bool input_method_popup = wlr_input_popup_surface_v2_try_from_wlr_surface(root_surface) != nullptr;
+
+        if ((!unmanaged_xwayland || server->session_locked) && !unwanted_popup_focus && !unwanted_layer_focus &&
+                !input_method_popup) {
             // An ordinary click on the panel reliably lands here
             // (toplevel==nullptr, surface==the panel's) - see
             // grant_keyboard_focus_to_non_toplevel()'s doc comment
@@ -548,7 +553,7 @@ bool cursor_begin_super_drag(BiomeServer *server, uint32_t button) {
             server->constraints.active != nullptr || shortcuts_suppressed(server)) {
         return false;
     }
-    wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+    wlr_keyboard *keyboard = text_input_source_keyboard(server);
     if (keyboard == nullptr ||
             (wlr_keyboard_get_modifiers(keyboard) & kMatchableModifierMask) != WLR_MODIFIER_LOGO) {
         return false;

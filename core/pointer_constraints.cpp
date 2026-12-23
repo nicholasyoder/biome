@@ -3,6 +3,7 @@
 #include "core/pointer_constraints.h"
 
 #include "core/cursor.h"
+#include "core/input.h"
 
 #include <cmath>
 
@@ -14,34 +15,6 @@ struct BiomePointerConstraint {
     wl_listener set_region = {};
     wl_listener destroy = {};
 };
-
-struct SurfaceSearch {
-    wlr_surface *surface = nullptr;
-    bool found = false;
-    int x = 0, y = 0;
-};
-
-void find_surface_buffer(wlr_scene_buffer *buffer, int sx, int sy, void *data) {
-    auto *search = static_cast<SurfaceSearch *>(data);
-    if (search->found) {
-        return;
-    }
-    wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
-    if (scene_surface != nullptr && scene_surface->surface == search->surface) {
-        search->found = true;
-        search->x = sx;
-        search->y = sy;
-    }
-}
-
-bool surface_layout_origin(BiomeServer *server, wlr_surface *surface, double *x, double *y) {
-    SurfaceSearch search;
-    search.surface = surface;
-    wlr_scene_node_for_each_buffer(&server->scene->tree.node, find_surface_buffer, &search);
-    *x = search.x;
-    *y = search.y;
-    return search.found;
-}
 
 // Region stays empty until the surface's first commit after the request.
 void warp_into_region(BiomeServer *server, wlr_pointer_constraint_v1 *constraint) {

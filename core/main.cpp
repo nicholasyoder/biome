@@ -14,6 +14,7 @@
 #include "core/log.h"
 #include "core/supervisor.h"
 #include "core/tablet.h"
+#include "core/text_input.h"
 #include "core/touch.h"
 #include "core/keybindings.h"
 #include "core/output_color.h"
@@ -110,6 +111,7 @@ void teardown(BiomeServer &server) {
     output_manager_finish(&server);
     wlr_backend_destroy(server.backend);
     wlr_scene_node_destroy(&server.scene->tree.node);
+    text_input_finish(&server);
     tablet_finish(&server);
     touch_finish(&server);
     cursor_finish(&server);
@@ -485,6 +487,7 @@ int main(int argc, char *argv[]) {
     keybindings_init(&server);
     input_init(&server);
     tablet_init(&server);
+    text_input_init(&server);
     pointer_constraints_init(&server);
     idle_init(&server);
     output_power_init(&server);

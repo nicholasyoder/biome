@@ -5,6 +5,7 @@
 #include "core/cursor.h"
 #include "core/keybindings.h"
 #include "core/tablet.h"
+#include "core/text_input.h"
 #include "core/touch.h"
 #include "core/touchpad_config.h"
 #include "desktop/idle.h"
@@ -28,6 +29,38 @@ static void seat_request_set_selection(wl_listener *listener, void *data);
 static void seat_request_set_primary_selection(wl_listener *listener, void *data);
 static void seat_request_start_drag(wl_listener *listener, void *data);
 static void seat_start_drag(wl_listener *listener, void *data);
+
+namespace {
+
+struct SurfaceSearch {
+    wlr_surface *surface = nullptr;
+    bool found = false;
+    int x = 0, y = 0;
+};
+
+void find_surface_buffer(wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+    auto *search = static_cast<SurfaceSearch *>(data);
+    if (search->found) {
+        return;
+    }
+    wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+    if (scene_surface != nullptr && scene_surface->surface == search->surface) {
+        search->found = true;
+        search->x = sx;
+        search->y = sy;
+    }
+}
+
+} // namespace
+
+bool surface_layout_origin(BiomeServer *server, wlr_surface *surface, double *x, double *y) {
+    SurfaceSearch search;
+    search.surface = surface;
+    wlr_scene_node_for_each_buffer(&server->scene->tree.node, find_surface_buffer, &search);
+    *x = search.x;
+    *y = search.y;
+    return search.found;
+}
 
 void input_init(BiomeServer *server) {
     server->input.server = server;
@@ -136,15 +169,22 @@ static void keyboard_handle_modifiers(wl_listener *listener, void *data) {
     if (server->input.syncing_locks) {
         return;
     }
+    if (text_input_is_passthrough_keyboard(server, keyboard->wlr)) {
+        wlr_seat_set_keyboard(server->seat, keyboard->wlr);
+        wlr_seat_keyboard_notify_modifiers(server->seat, &keyboard->wlr->modifiers);
+        return;
+    }
     if (!keyboard->is_virtual) {
         sync_physical_keyboard_locks(server, keyboard);
     }
     // A seat can only have one active keyboard - a Wayland protocol
     // limitation, not wlroots - so every connected keyboard is assigned to
     // the same seat, swapping out the underlying wlr_keyboard transparently.
-    wlr_seat_set_keyboard(server->seat, keyboard->wlr);
-    wlr_seat_keyboard_notify_modifiers(server->seat,
-        &keyboard->wlr->modifiers);
+    if (!text_input_forward_modifiers(server, keyboard->wlr)) {
+        wlr_seat_set_keyboard(server->seat, keyboard->wlr);
+        wlr_seat_keyboard_notify_modifiers(server->seat,
+            &keyboard->wlr->modifiers);
+    }
 
     if (!(wlr_keyboard_get_modifiers(keyboard->wlr) & WLR_MODIFIER_ALT)) {
         switcher_commit(server);
@@ -156,6 +196,12 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
     BiomeServer *server = keyboard->server;
     auto *event = static_cast<wlr_keyboard_key_event *>(data);
     wlr_seat *seat = server->seat;
+
+    if (text_input_is_passthrough_keyboard(server, keyboard->wlr)) {
+        wlr_seat_set_keyboard(seat, keyboard->wlr);
+        wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+        return;
+    }
 
     idle_notify_activity(server);
 
@@ -230,6 +276,10 @@ static void keyboard_handle_key(wl_listener *listener, void *data) {
             !handled && focused != nullptr ? wl_resource_get_client(focused->resource) : nullptr);
     }
 
+    // An IM that got the press needs the release, even one that fired a modifier tap.
+    if ((!handled || !pressed) && text_input_forward_key(server, keyboard->wlr, event)) {
+        return;
+    }
     if (!handled) {
         wlr_seat_set_keyboard(seat, keyboard->wlr);
         wlr_seat_keyboard_notify_key(seat, event->time_msec,
@@ -260,6 +310,7 @@ static void keyboard_handle_destroy(wl_listener *listener, void *data) {
     wl_list_remove(&keyboard->destroy.link);
     wl_list_remove(&keyboard->link);
     release_keyboard_bindings(server, wlr);
+    text_input_forget_keyboard(server, wlr);
     free(keyboard);
 
     // Restore the seat's active keyboard (preferring a physical one) so a
