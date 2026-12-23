@@ -41,8 +41,6 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Touchpad gestures.** 3-finger swipes respecting
-  `keyboard-shortcuts-inhibit` and session lock.
 - **Tablet input (`tablet-v2`).** Pen/stylus support (`cursor.cpp` notes this
   explicitly). Affects Krita/GIMP and 2-in-1 hardware.
 - **IME / text input (`text-input-v3`, `input-method-unstable-v1`).** CJK
@@ -61,6 +59,12 @@ session logs or design discussion.
 - **Multi-column snapping.** Column widths beyond today's halves and quarters,
   reachable both by dragging a window (new snap zones with preview) and through
   new `[Keybindings]` actions.
+
+## 0.10.0 — touchpad gestures (with Forest 0.18.0)
+
+- **Touchpad gestures.** 3-finger swipes left/right to switch workspace, disabled
+  while the session is locked, with an on/off setting in `[Touchpad]` for Forest's
+  Mouse & touchpad settings page.
 
 ## Later (unscheduled)
 
