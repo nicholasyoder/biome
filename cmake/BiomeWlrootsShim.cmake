@@ -20,6 +20,7 @@
 #   #includes has the same collision from the wire protocol's own arg name -
 #   fixed at the source instead, by renaming that arg in Biome's vendored
 #   protocol/wlr-layer-shell-unstable-v1.xml.)
+# - wlr/types/wlr_input_method_v2.h: a `delete` field, renamed to `delete_`.
 #
 # This copies just the affected headers into the build dir with the fix
 # applied, and puts that directory ahead of the system one on the include
@@ -57,5 +58,7 @@ biome_patch_cxx_header("wlr/xwayland/xwayland.h"
     SED_EXPR "s/\\bclass\\b/class_/")
 biome_patch_cxx_header("wlr/types/wlr_layer_shell_v1.h"
     SED_EXPR "s/\\bnamespace\\b/namespace_/g")
+biome_patch_cxx_header("wlr/types/wlr_input_method_v2.h"
+    SED_EXPR "s/\\bdelete\\b/delete_/")
 
 add_custom_target(biome_wlroots_cxx_shim DEPENDS ${BIOME_WLROOTS_SHIM_HEADERS})

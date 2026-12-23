@@ -597,14 +597,35 @@ activity, pointer constraints, session-lock focus all apply uniformly).
   to clear `wlr_cursor_map_input_to_output()`, which wlroots does not clear
   itself.
 
+## Input methods (`core/text_input.cpp`)
+
+Relays `text-input-v3` (apps) to `input-method-v2` (IBus, Fcitx, on-screen
+keyboards). v2 rather than v1 because wlroots implements it and IBus and Fcitx
+both speak it. One IM per seat; a second gets `unavailable`.
+
+- Text inputs get `enter` only while an IM is running.
+- **Keyboard grab:** Biome's own shortcuts see a key first; the rest goes to the
+  grab only while a text field is active. A release follows its press, except
+  after a focus change, where held keys belong to the newly entered client.
+- **Keys the IM passes back** come from its own virtual keyboard and go straight
+  to the client, skipping shortcuts and modifier taps (already handled once).
+  That copy lags the real keyboard, so focus changes and Super+drag read held
+  keys from `text_input_source_keyboard()`.
+- **Locked:** the IM is cut off, so a broken one can't block the password.
+  On-screen keyboards can still type there through `virtual-keyboard`.
+- **Popups** live at the bottom of `layers.osd`, placed under the cursor
+  rectangle, or above it when there's more room. Clicking one never moves focus.
+- Clients may skip `disable` on leave; wlroots then reports the next `enable` as
+  a plain commit, so activation is checked on every commit.
+
 ## Security context & global filtering (`core/security.cpp`, `core/peer_sandbox.cpp`)
 
 `security_init()` installs `wl_display_set_global_filter()` before any Wayland
 global is created and advertises `wp_security_context_manager_v1` (via
 `wlr_security_context_manager_v1`).
 
-- **Deny-list:** 18 privileged globals (capture, toplevel/workspace management,
-  data-control, virtual input, output/power/gamma, layer-shell, session-lock,
+- **Deny-list:** 19 privileged globals (capture, toplevel/workspace management,
+  data-control, virtual input, input methods, output/power/gamma, layer-shell, session-lock,
   idle-notify, and `wp_security_context_manager_v1` itself) are withheld from
   sandboxed clients and from Xwayland. `xwayland_shell_v1` is exposed only to
   Xwayland's own `wl_client`.

@@ -41,8 +41,6 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **IME / text input (`text-input-v3`, `input-method-unstable-v1`).** CJK
-  input method support and on-screen-keyboard text injection path.
 - **Headless Python functional harness & fractional-scale sharpness test.**
   Move new functional scenarios onto a stdlib-Python `PrivateBus` harness
   over standard Wayland protocols (`virtual-input`, `foreign-toplevel`,

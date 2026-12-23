@@ -5,6 +5,9 @@
 //                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor)
 //   tablet-win <title> [move]  win that binds tablet-v2 and logs its events; "move"
 //                         requests an interactive move on tip down
+//   text-win <title> [cursor-y]  win with an enabled text-input-v3; logs its events
+//   ime [popup-height]    input-method-v2 with a keyboard grab and a popup: A sets a
+//                         preedit, Enter commits text, other keys are passed back
 //   panel                 exclusive-zone layer surface on every output
 //   overlay-dim           full-output overlay layer surface (namespace "overlay-dim")
 //   lock [drag-on-click]  lock; a lock surface per output; SIGUSR1 unlocks; logs enter/key
@@ -54,11 +57,13 @@
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
+#include "input-method-unstable-v2-client-protocol.h"
 #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "security-context-v1-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
@@ -125,6 +130,8 @@ static const char *mode;
 static int started;
 static struct wl_surface *window_surface;
 static uint32_t tablet_manager_name;
+static struct zwp_text_input_manager_v3 *text_input_manager;
+static struct zwp_input_method_manager_v2 *input_method_manager;
 static struct xdg_toplevel *window_toplevel;
 
 struct output {
@@ -504,6 +511,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         compositor = wl_registry_bind(r, name, &wl_compositor_interface, v < 6 ? v : 6);
     } else if (!strcmp(iface, zwp_tablet_manager_v2_interface.name)) {
         tablet_manager_name = name;
+    } else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) {
+        text_input_manager = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
+    } else if (!strcmp(iface, zwp_input_method_manager_v2_interface.name)) {
+        input_method_manager = wl_registry_bind(r, name, &zwp_input_method_manager_v2_interface, 1);
     } else if (!strcmp(iface, wl_shm_interface.name)) {
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
@@ -815,6 +826,126 @@ static void ts_pad(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_pad_
     zwp_tablet_pad_v2_add_listener(p, &pad_listener, NULL);
 }
 static const struct zwp_tablet_seat_v2_listener tablet_seat_listener = {ts_tablet, ts_tool, ts_pad};
+
+// ---- text input / input method ----
+static int cursor_rect_y = 50;
+
+static void ti_enter(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *s) {
+    (void)d;
+    say("ti-enter %s", surface_name(s));
+    zwp_text_input_v3_enable(ti);
+    zwp_text_input_v3_set_surrounding_text(ti, "hello", 5, 5);
+    zwp_text_input_v3_set_cursor_rectangle(ti, 100, cursor_rect_y, 2, 20);
+    zwp_text_input_v3_commit(ti);
+}
+// No disable: Biome must cope with the next enable looking like a plain commit.
+static void ti_leave(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *s) {
+    (void)d; (void)ti;
+    say("ti-leave %s", surface_name(s));
+}
+static void ti_preedit(void *d, struct zwp_text_input_v3 *ti, const char *text, int32_t b, int32_t e) {
+    (void)d; (void)ti;
+    say("ti-preedit %s %d %d", text ? text : "", b, e);
+}
+static void ti_commit(void *d, struct zwp_text_input_v3 *ti, const char *text) {
+    (void)d; (void)ti;
+    say("ti-commit %s", text ? text : "");
+}
+static void ti_delete(void *d, struct zwp_text_input_v3 *ti, uint32_t before, uint32_t after) {
+    (void)d; (void)ti;
+    say("ti-delete %u %u", before, after);
+}
+static void ti_done(void *d, struct zwp_text_input_v3 *ti, uint32_t serial) {
+    (void)d; (void)ti; (void)serial;
+    say("ti-done");
+}
+static const struct zwp_text_input_v3_listener text_input_listener = {
+    ti_enter, ti_leave, ti_preedit, ti_commit, ti_delete, ti_done};
+
+static struct zwp_input_method_v2 *im;
+static struct zwp_virtual_keyboard_v1 *im_vk;
+static struct zwp_input_method_keyboard_grab_v2 *im_grab;
+static uint32_t im_serial;
+static int im_pending_active;
+
+static void ig_keymap(void *d, struct zwp_input_method_keyboard_grab_v2 *g, uint32_t f, int32_t fd, uint32_t size) {
+    (void)d; (void)g;
+    zwp_virtual_keyboard_v1_keymap(im_vk, f, fd, size);
+    close(fd);
+}
+static void ig_key(void *d, struct zwp_input_method_keyboard_grab_v2 *g, uint32_t serial, uint32_t time, uint32_t key,
+                   uint32_t state) {
+    (void)d; (void)g; (void)serial;
+    int pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    say("im-key%s %u", pressed ? "" : "-up", key);
+    if (key == 30 || key == 28) {
+        if (pressed && key == 30) {
+            zwp_input_method_v2_set_preedit_string(im, "x", 0, 1);
+            zwp_input_method_v2_commit(im, im_serial);
+        } else if (pressed) {
+            zwp_input_method_v2_delete_surrounding_text(im, 1, 0);
+            zwp_input_method_v2_commit_string(im, "\u6f22");
+            zwp_input_method_v2_commit(im, im_serial);
+        }
+        return;
+    }
+    zwp_virtual_keyboard_v1_key(im_vk, time, key, state);
+}
+static void ig_mods(void *d, struct zwp_input_method_keyboard_grab_v2 *g, uint32_t serial, uint32_t dep, uint32_t lat,
+                    uint32_t locked, uint32_t group) {
+    (void)d; (void)g; (void)serial;
+    zwp_virtual_keyboard_v1_modifiers(im_vk, dep, lat, locked, group);
+}
+static void ig_repeat(void *d, struct zwp_input_method_keyboard_grab_v2 *g, int32_t rate, int32_t delay) {
+    (void)d; (void)g; (void)rate; (void)delay;
+}
+static const struct zwp_input_method_keyboard_grab_v2_listener im_grab_listener = {
+    ig_keymap, ig_key, ig_mods, ig_repeat};
+
+static void ip_rect(void *d, struct zwp_input_popup_surface_v2 *p, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)d; (void)p;
+    say("im-popup-rect %d,%d %dx%d", x, y, w, h);
+}
+static const struct zwp_input_popup_surface_v2_listener im_popup_listener = {ip_rect};
+
+static void im_activate(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; im_pending_active = 1; }
+static void im_deactivate(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; im_pending_active = 0; }
+static void im_surrounding(void *d, struct zwp_input_method_v2 *m, const char *text, uint32_t cursor, uint32_t anchor) {
+    (void)d; (void)m;
+    say("im-surrounding %s %u %u", text, cursor, anchor);
+}
+static void im_cause(void *d, struct zwp_input_method_v2 *m, uint32_t cause) { (void)d; (void)m; (void)cause; }
+static void im_content(void *d, struct zwp_input_method_v2 *m, uint32_t hint, uint32_t purpose) {
+    (void)d; (void)m; (void)hint; (void)purpose;
+}
+static void im_done(void *d, struct zwp_input_method_v2 *m) {
+    (void)d;
+    im_serial++;
+    if (im_pending_active && !im_grab) {
+        im_grab = zwp_input_method_v2_grab_keyboard(m);
+        zwp_input_method_keyboard_grab_v2_add_listener(im_grab, &im_grab_listener, NULL);
+        say("im-active");
+    } else if (!im_pending_active && im_grab) {
+        zwp_input_method_keyboard_grab_v2_release(im_grab);
+        im_grab = NULL;
+        say("im-inactive");
+    }
+}
+static void im_unavailable(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; say("im-unavailable"); }
+static const struct zwp_input_method_v2_listener im_listener = {
+    im_activate, im_deactivate, im_surrounding, im_cause, im_content, im_done, im_unavailable};
+
+static void setup_ime(int popup_height) {
+    im_vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
+    im = zwp_input_method_manager_v2_get_input_method(input_method_manager, seat);
+    zwp_input_method_v2_add_listener(im, &im_listener, NULL);
+    struct wl_surface *s = wl_compositor_create_surface(compositor);
+    zwp_input_popup_surface_v2_add_listener(zwp_input_method_v2_get_input_popup_surface(im, s), &im_popup_listener,
+                                            NULL);
+    wl_surface_attach(s, make_buffer(120, popup_height, 0xffffffff), 0, 0);
+    wl_surface_commit(s);
+    say("ime-ready");
+}
 
 static void print_workspaces(void) {
     for (int i = 0; i < nworkspaces; i++) {
@@ -2369,6 +2500,13 @@ int main(int argc, char **argv) {
         zwp_tablet_seat_v2_add_listener(zwp_tablet_manager_v2_get_tablet_seat(tablet_manager, seat),
                                         &tablet_seat_listener, NULL);
         run_window(argc > 2 ? argv[2] : "tablet-win", 0, 0, 0);
+    } else if (!strcmp(mode, "text-win")) {
+        cursor_rect_y = argc > 3 ? atoi(argv[3]) : cursor_rect_y;
+        run_window(argc > 2 ? argv[2] : "text-win", 0, 0, 0);
+        zwp_text_input_v3_add_listener(zwp_text_input_manager_v3_get_text_input(text_input_manager, seat),
+                                       &text_input_listener, NULL);
+    } else if (!strcmp(mode, "ime")) {
+        setup_ime(argc > 2 ? atoi(argv[2]) : 60);
     } else if (!strcmp(mode, "win")) {
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
                    argc > 3 && !strcmp(argv[3], "ssd"), argc > 3 && !strcmp(argv[3], "inhibit"));

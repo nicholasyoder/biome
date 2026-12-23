@@ -63,6 +63,8 @@ add_executable(biome
     cursor.cpp
     tablet.h
     tablet.cpp
+    text_input.h
+    text_input.cpp
     touch.h
     touch.cpp
     touch_map.h

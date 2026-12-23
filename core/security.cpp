@@ -40,6 +40,7 @@ bool is_privileged_global(const BiomeServer *server, const wl_global *global) {
         // Synthetic input
         matches_global(global, server->input.virtual_pointer_manager) ||
         matches_global(global, server->input.virtual_keyboard_manager) ||
+        matches_global(global, server->text_input.input_method_manager) ||
         // Outputs, power, gamma & shell chrome
         matches_global(global, server->output_mgmt.manager) ||
         matches_global(global, server->output_power.manager) ||
