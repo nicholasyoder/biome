@@ -12,21 +12,33 @@ int pixel_buffer_length(int length, float scale) {
     return static_cast<int>(std::lround(length * (std::round(scale * 120.0) / 120.0)));
 }
 
-int pixel_excess(int offset, int length, float scale) {
+int pixel_drawn_length(int offset, int length, float scale) {
     // Same expressions as wlr_scene's scale_length().
-    const double drawn = std::round((offset + length) * scale) - std::round(offset * scale);
-    return static_cast<int>(drawn) - pixel_buffer_length(length, scale);
+    return static_cast<int>(std::round((offset + length) * scale) - std::round(offset * scale));
 }
 
-int pixel_sharp_offset(int offset, int length, float scale) {
+int pixel_excess(int offset, int length, float scale) {
+    return pixel_drawn_length(offset, length, scale) - pixel_buffer_length(length, scale);
+}
+
+static int nearest_offset(int offset, int length, float scale, bool crop_ok) {
     for (int shift = 0; shift <= kMaxShift; ++shift) {
         for (int candidate : {offset - shift, offset + shift}) {
-            if (pixel_excess(candidate, length, scale) <= 0) {
+            const int excess = pixel_excess(candidate, length, scale);
+            if (excess == 0 || (crop_ok && excess < 0)) {
                 return candidate;
             }
         }
     }
     return offset;
+}
+
+int pixel_sharp_offset(int offset, int length, float scale) {
+    return nearest_offset(offset, length, scale, true);
+}
+
+int pixel_exact_offset(int offset, int length, float scale) {
+    return nearest_offset(offset, length, scale, false);
 }
 
 int pixel_sharp_growth(int offset, int length, float scale) {

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <iterator>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -56,16 +57,17 @@ static void update_resize_borders(BiomeToplevel *toplevel, int frame_w, int fram
     }
     constexpr int b = biome_decoration::kOutsideResizeBorder;
     const struct {
-        Strip strip;
         int x, y, w, h;
     } boxes[] = {
-        {Strip::Top, -b, -b, frame_w + 2 * b, b},
-        {Strip::Bottom, -b, frame_h, frame_w + 2 * b, b},
-        {Strip::Left, -b, 0, b, frame_h},
-        {Strip::Right, frame_w, 0, b, frame_h},
+        {-b, -b, frame_w + 2 * b, b},
+        {-b, frame_h, frame_w + 2 * b, b},
+        {-b, 0, b, frame_h},
+        {frame_w, 0, b, frame_h},
     };
-    for (const auto &box : boxes) {
-        wlr_scene_rect *rect = toplevel->resize_borders[static_cast<int>(box.strip)];
+    static_assert(std::size(boxes) == std::extent_v<decltype(toplevel->resize_borders)>);
+    for (size_t i = 0; i < std::size(boxes); ++i) {
+        const auto &box = boxes[i];
+        wlr_scene_rect *rect = toplevel->resize_borders[i];
         wlr_scene_node_set_position(&rect->node, box.x, box.y);
         wlr_scene_rect_set_size(rect, box.w, box.h);
         wlr_scene_node_set_enabled(&rect->node, true);
@@ -85,13 +87,13 @@ static void decoration_rescale_idle(void *data) {
     render_toplevel_decoration(toplevel);
 }
 
-// Follows the top strip's primary output (largest overlap), the same one wlroots
+// Follows the left titlebar strip's primary output (largest overlap), the same one wlroots
 // takes a client surface's preferred scale from. Deferred to idle: this fires
 // from inside wlr_scene_buffer_set_buffer() and node moves.
 static void handle_decoration_outputs_update(wl_listener *listener, void *data) {
     (void)data;
     BiomeToplevel *toplevel = wl_container_of(listener, toplevel, decoration_outputs_update);
-    wlr_scene_output *primary = toplevel_strip(toplevel, Strip::Top)->primary_output;
+    wlr_scene_output *primary = toplevel_strip(toplevel, Strip::TopLeft)->primary_output;
     if (primary == nullptr || primary->output->scale == toplevel->decoration_scale) {
         return;
     }
@@ -114,7 +116,7 @@ void create_toplevel_decoration(BiomeToplevel *toplevel) {
     }
     toplevel->decoration_scale = 1.0f;
     toplevel->decoration_outputs_update.notify = handle_decoration_outputs_update;
-    wl_signal_add(&toplevel_strip(toplevel, Strip::Top)->events.outputs_update, &toplevel->decoration_outputs_update);
+    wl_signal_add(&toplevel_strip(toplevel, Strip::TopLeft)->events.outputs_update, &toplevel->decoration_outputs_update);
 }
 
 void destroy_toplevel_decoration(BiomeToplevel *toplevel) {
@@ -209,10 +211,16 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
         wlr_scene_buffer *node = toplevel->decoration_strips[i];
         const QRect rect = widget->stripRect(strip);
         wlr_scene_node_set_position(&node->node, rect.x(), rect.y());
-        if (frame_same && strip != Strip::Top) {
+        if (frame_same && !biome_decoration::strip_in_titlebar(strip)) {
             continue;
         }
-        if (!set_scene_frame(node, biome_decoration::render_decoration_strip(widget, strip, toplevel->decoration_scale))) {
+        biome_decoration::RenderedFrame frame =
+            biome_decoration::render_decoration_strip(widget, strip, toplevel->decoration_scale);
+        // Explicit, for PixelExactCrop to cut down.
+        const wlr_fbox src = {0, 0, static_cast<double>(frame.image.width()), static_cast<double>(frame.image.height())};
+        if (set_scene_frame(node, std::move(frame))) {
+            wlr_scene_buffer_set_source_box(node, &src);
+        } else {
             wlr_scene_buffer_set_buffer(node, nullptr); // the theme gives this edge no size
         }
     }
@@ -282,6 +290,20 @@ void reload_decoration_theme(BiomeServer *server, const QString &dir, const QStr
     toplevels_relocate_for_layout(server);
 }
 
+std::optional<Strip> decoration_strip_of(const wlr_scene_buffer *buffer) {
+    // Strips are direct children of scene_tree, whose data is the toplevel.
+    const wlr_scene_tree *tree = buffer->node.parent;
+    const auto *toplevel = tree ? static_cast<const BiomeToplevel *>(tree->node.data) : nullptr;
+    if (toplevel == nullptr || toplevel->scene_tree != tree) {
+        return std::nullopt;
+    }
+    const auto *it = std::find(std::begin(toplevel->decoration_strips), std::end(toplevel->decoration_strips), buffer);
+    if (it == std::end(toplevel->decoration_strips)) {
+        return std::nullopt;
+    }
+    return static_cast<Strip>(it - std::begin(toplevel->decoration_strips));
+}
+
 BiomeToplevel *decoration_toplevel_at_node(
         wlr_scene_node *node, double sx, double sy, biome_decoration::Region *out_region) {
     if (node == nullptr || (node->type != WLR_SCENE_NODE_BUFFER && node->type != WLR_SCENE_NODE_RECT)) {
@@ -294,9 +316,7 @@ BiomeToplevel *decoration_toplevel_at_node(
         return nullptr;
     }
     if (node->type == WLR_SCENE_NODE_BUFFER) {
-        wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
-        if (std::find(std::begin(toplevel->decoration_strips), std::end(toplevel->decoration_strips), scene_buffer)
-                == std::end(toplevel->decoration_strips)) {
+        if (!decoration_strip_of(wlr_scene_buffer_from_node(node))) {
             return nullptr;
         }
     } else {

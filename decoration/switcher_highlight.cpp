@@ -42,8 +42,8 @@ double g_cached_scale = 0.0;
 
 } // namespace
 
-RenderedFrame render_switcher_highlight(int width, int height, double scale) {
-    if (width <= 0 || height <= 0) {
+RenderedFrame render_switcher_highlight(int width, int height, double scale, QSize pixels) {
+    if (width <= 0 || height <= 0 || pixels.isEmpty()) {
         return {};
     }
 
@@ -55,11 +55,12 @@ RenderedFrame render_switcher_highlight(int width, int height, double scale) {
     }
 
     if (!g_cached.image.isNull() && g_cached.logical_width == width
-            && g_cached.logical_height == height && g_cached_scale == scale) {
+            && g_cached.logical_height == height && g_cached_scale == scale
+            && g_cached.image.size() == pixels) {
         return g_cached;
     }
     g_root->resize(width, height); // visible, so this relays out synchronously
-    g_cached = render_widget(g_root, scale);
+    g_cached = render_widget(g_root, scale, pixels);
     g_cached_scale = scale;
     return g_cached;
 }

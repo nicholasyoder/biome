@@ -15,8 +15,9 @@ namespace biome_decoration {
 // build/resize/QWidget::render() pattern as render_switcher()/
 // render_decoration(). Callers position the result at the target window's
 // on-screen box themselves.
+// Drawn to exactly `pixels`, the size it will have on screen.
 // Cached per size and scale.
-RenderedFrame render_switcher_highlight(int width, int height, double scale);
+RenderedFrame render_switcher_highlight(int width, int height, double scale, QSize pixels);
 
 // Drops the cached render; call when the stylesheet changes.
 void invalidate_switcher_highlight();

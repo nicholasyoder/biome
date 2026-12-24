@@ -45,9 +45,7 @@ void update_highlight(BiomeServer *server, BiomeToplevel *selected) {
 
     wlr_box box;
     toplevel_get_frame_box(selected, &box);
-    wlr_output *output = output_with_largest_overlap(server, box);
-    float scale = output != nullptr ? output->scale : 1.0f;
-    osd_node_show(highlight, biome_decoration::render_switcher_highlight(box.width, box.height, scale), box.x, box.y);
+    osd_outline_show(server, highlight, output_with_largest_overlap(server, box), box);
 }
 
 void update_overlay(BiomeServer *server) {
@@ -76,6 +74,7 @@ void update_overlay(BiomeServer *server) {
         entries, switcher.index, wlr_output != nullptr ? wlr_output->scale : 1.0f);
     int x = target.x + (target.width - frame.logical_width) / 2;
     int y = target.y + (target.height - frame.logical_height) / 2;
+    osd_align(server, wlr_output, frame, &x, &y);
     if (!osd_node_show(switcher.panel, std::move(frame), x, y)) {
         hide_overlay(server);
         return;

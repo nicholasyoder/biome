@@ -33,6 +33,11 @@ int main() {
                 expect(!never_moves || moved == offset, "moved at a half scale", scale, offset, length);
                 expect(!quarter || std::abs(moved - offset) <= 1, "moved too far", scale, offset, length);
 
+                const int exact = pixel_exact_offset(offset, length, scale);
+                expect(!quarter || pixel_excess(exact, length, scale) == 0, "not exact", scale, offset, length);
+                expect(excess != 0 || exact == offset, "exact moved needlessly", scale, offset, length);
+                expect(!quarter || std::abs(exact - offset) <= 1, "exact moved too far", scale, offset, length);
+
                 const int growth = pixel_sharp_growth(offset, length, scale);
                 // Other scales can need more than it's worth moving an edge.
                 expect(!quarter || pixel_excess(offset - growth, length + growth, scale) <= 0,

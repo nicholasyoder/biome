@@ -5,8 +5,10 @@
 // any resampling changes. For each line "check <label>" on stdin it captures
 // the first output and prints "<label> exact WxH end X,Y" (buffer size, and where
 // its visible pixels end) if they arrived unscaled, else "<label> inexact WxH"
-// after a few tries. The last row and column may be cut off. Also logs
-// "toplevel-size WxH" (logical) per configure.
+// after a few tries. The last row and column may be cut off. With ssd it adds
+// "<label> frame exact" or "<label> frame <problem>" (see frame_problem). Also logs
+// "toplevel-size WxH" (logical) per configure. "switcher" and "menu" check those
+// overlays instead, printing "<which> overlay exact" or the problem.
 #define _GNU_SOURCE
 #include <poll.h>
 #include <stdint.h>
@@ -149,7 +151,7 @@ static const struct ext_image_copy_capture_frame_v1_listener frame_listener = {
     frame_transform, frame_damage, frame_time, frame_ready, frame_failed,
 };
 
-static int end_x, end_y;
+static int start_x, start_y, end_x, end_y;
 
 static int window_at(const uint32_t *screen, int left, int top) {
     int last_row = 1, last_column = 1;
@@ -165,10 +167,144 @@ static int window_at(const uint32_t *screen, int left, int top) {
             if (y < buffer_height - 1) last_column = 0;
         }
     }
+    start_x = left;
+    start_y = top;
     end_x = left + buffer_width - !last_column;
     end_y = top + buffer_height - !last_row;
     return 1;
 }
+
+// ---- frame ----
+// The scenario's theme draws the frame in these flat colours only, so a blend
+// means resampling.
+enum { FRAME_FILL = 0x00ff00, FRAME_OUTLINE = 0x0000ff, FRAME_BUTTON = 0xff0000 };
+#define OUTLINE_WIDTH 4 // logical
+
+static int check_frame;
+static char frame_result[128];
+
+// Qt's rasterizer can be a level off; a resampled edge is off by far more.
+static int is(uint32_t colour, uint32_t expected) {
+    for (int shift = 0; shift < 24; shift += 8) {
+        if (abs((int)(colour >> shift & 0xff) - (int)(expected >> shift & 0xff)) > 2) return 0;
+    }
+    return 1;
+}
+
+static int in_frame(uint32_t colour) {
+    return is(colour, FRAME_FILL) || is(colour, FRAME_OUTLINE) || is(colour, FRAME_BUTTON);
+}
+
+// Everything around the window must be a frame colour, with an unbroken outline
+// of full width and nothing blended just outside it (where the screen edge doesn't cut it off).
+static void frame_problem(const uint32_t *screen) {
+#define AT(x, y) (screen[(size_t)(y) * capture.width + (x)] & 0xffffff)
+    const int mid_x = (start_x + end_x) / 2, mid_y = (start_y + end_y) / 2;
+    int left = start_x, right = end_x, top = start_y, bottom = end_y;
+    while (left > 0 && in_frame(AT(left - 1, mid_y))) left--;
+    while (right < capture.width && in_frame(AT(right, mid_y))) right++;
+    while (top > 0 && in_frame(AT(mid_x, top - 1))) top--;
+    while (bottom < capture.height && in_frame(AT(mid_x, bottom))) bottom++;
+    const int whole = left > 0 && top > 0 && right < capture.width && bottom < capture.height;
+    if (whole) {
+        const int width = (int)(OUTLINE_WIDTH * scale120 / 120);
+        int l = 0, r = 0, t = 0, b = 0;
+        while (left + l < start_x && is(AT(left + l, mid_y), FRAME_OUTLINE)) l++;
+        while (right - r > end_x && is(AT(right - 1 - r, mid_y), FRAME_OUTLINE)) r++;
+        while (top + t < start_y && is(AT(mid_x, top + t), FRAME_OUTLINE)) t++;
+        while (bottom - b > end_y && is(AT(mid_x, bottom - 1 - b), FRAME_OUTLINE)) b++;
+        if (l != width || r != width || t != width || b != width) {
+            snprintf(frame_result, sizeof frame_result, "outline %d,%d,%d,%d wide, not %d", l, t, r, b, width);
+            return;
+        }
+    }
+    int buttons = 0;
+    for (int y = top - whole; y < bottom + whole; y++) {
+        for (int x = left - whole; x < right + whole; x++) {
+            if (x >= start_x && x < end_x && y >= start_y && y < end_y) continue;
+            const uint32_t colour = AT(x, y);
+            const int outside = x < left || y < top || x >= right || y >= bottom;
+            const int edge = x == left || y == top || x == right - 1 || y == bottom - 1;
+            const char *problem = NULL;
+            if (outside) {
+                if (colour != 0) problem = "spills";
+            } else if (!in_frame(colour)) {
+                problem = "blended";
+            } else if (whole && edge && !is(colour, FRAME_OUTLINE)) {
+                problem = "outline broken";
+            }
+            if (problem != NULL) {
+                snprintf(frame_result, sizeof frame_result, "%s at %d,%d (%06x) in %d,%d-%d,%d", problem, x, y,
+                         colour, left, top, right, bottom);
+                return;
+            }
+            buttons += is(colour, FRAME_BUTTON);
+        }
+    }
+#undef AT
+    snprintf(frame_result, sizeof frame_result, "%s", buttons > 0 ? "exact" : "missing");
+}
+
+// ---- overlays ----
+// Menus and the switcher panel are OVERLAY_FILL with OVERLAY_MARK bars or boxes.
+enum { OVERLAY_FILL = 0xff00ff, OVERLAY_MARK = 0xffff00 };
+
+static int mark_width; // logical; 0 when checking the window
+static int marks, bad_marks;
+static char overlay_problem[128];
+
+// Between two runs of fill, one line may hold only a sharp mark of full width.
+static void scan_marks(const uint32_t *screen, int start, int step, int count, int row, int is_row) {
+    const int expected = (int)(mark_width * scale120 / 120);
+    int fill = 0, gap = -1, pure = 1; // gap < 0: no fill before it
+    for (int i = 0; i < count; i++) {
+        const uint32_t colour = screen[(size_t)start + (size_t)i * step] & 0xffffff;
+        if (is(colour, OVERLAY_FILL)) {
+            if (++fill == 4) {
+                if (gap > 0 && gap <= 2 * expected) {
+                    marks++;
+                    if ((!pure || gap != expected) && bad_marks++ == 0) {
+                        snprintf(overlay_problem, sizeof overlay_problem, "%s %d: mark ending at %d is %d%s, not %d",
+                                 is_row ? "row" : "column", row, i - 3, gap, pure ? "" : " blended", expected);
+                    }
+                }
+                gap = 0;
+                pure = 1;
+            }
+            continue;
+        }
+        if (gap >= 0) {
+            gap += 1 + (fill < 4 ? fill : 0);
+            if (!is(colour, OVERLAY_MARK) || (fill > 0 && fill < 4)) pure = 0;
+        }
+        fill = 0;
+    }
+}
+
+// The highlight's outline, 4 wide, walking out from the window at (x, y).
+static int outline_run(const uint32_t *screen, int x, int y, int dx, int dy) {
+    int run = 0, seen = 0;
+    for (; x >= 0 && y >= 0 && x < capture.width && y < capture.height; x += dx, y += dy) {
+        const uint32_t colour = screen[(size_t)y * capture.width + x] & 0xffffff;
+        // It is stretched by a fraction of a pixel, so its inner edge may blend a little.
+        if ((colour >> 16) >= 0xef && (colour >> 8 & 0xff) >= 0xef && (colour & 0xff) <= 0x10) {
+            run++;
+            seen = 1;
+        } else if (seen) {
+            return colour == 0 ? run : -run;
+        }
+    }
+    return run;
+}
+
+static void check_overlay_on(const uint32_t *screen) {
+    marks = bad_marks = 0;
+    for (int y = 0; y < capture.height; y++) scan_marks(screen, y * capture.width, 1, capture.width, y, 1);
+    for (int x = 0; x < capture.width; x++) scan_marks(screen, x, capture.width, capture.height, x, 0);
+}
+
+static int check_highlight;
+static int highlight[4];
 
 static int screen_has_window(void) {
     memset(&capture, 0, sizeof capture);
@@ -190,12 +326,24 @@ static int screen_has_window(void) {
     while (!capture.finished) {
         if (wl_display_dispatch(display) < 0) fail("disconnected");
     }
+    if (!capture.failed && mark_width > 0) {
+        check_overlay_on(screen);
+        if (check_highlight) {
+            // Clear of the switcher panel and the titlebar buttons.
+            const int x = start_x + buffer_width / 8, y = start_y + buffer_height * 7 / 8;
+            highlight[0] = outline_run(screen, start_x - 1, y, -1, 0);
+            highlight[1] = outline_run(screen, x, start_y - 1, 0, -1);
+            highlight[2] = outline_run(screen, end_x, y, 1, 0);
+            highlight[3] = outline_run(screen, x, end_y, 0, 1);
+        }
+    }
     int found = 0;
-    for (int y = 0; !capture.failed && !found && y + buffer_height - 1 <= capture.height; y++) {
+    for (int y = 0; !capture.failed && mark_width == 0 && !found && y + buffer_height - 1 <= capture.height; y++) {
         for (int x = 0; !found && x + buffer_width - 1 <= capture.width; x++) {
             found = window_at(screen, x, y);
         }
     }
+    if (found && check_frame) frame_problem(screen);
     munmap(screen, (size_t)capture.width * capture.height * 4);
     ext_image_copy_capture_frame_v1_destroy(frame);
     ext_image_copy_capture_session_v1_destroy(session);
@@ -207,7 +355,9 @@ static int screen_has_window(void) {
 static void check(const char *label) {
     int exact = 0;
     // The last commit may not have been composited yet.
-    for (int i = 0; i < 10 && !(exact = screen_has_window()); i++) {
+    for (int i = 0; i < 10; i++) {
+        exact = screen_has_window();
+        if (exact && (!check_frame || !strcmp(frame_result, "exact"))) break;
         usleep(50000);
         wl_display_roundtrip(display);
     }
@@ -215,6 +365,26 @@ static void check(const char *label) {
         printf("%s exact %dx%d end %d,%d\n", label, buffer_width, buffer_height, end_x, end_y);
     } else {
         printf("%s inexact %dx%d\n", label, buffer_width, buffer_height);
+    }
+    if (check_frame) printf("%s frame %s\n", label, frame_result[0] ? frame_result : "not found");
+    frame_result[0] = '\0';
+}
+
+static void check_overlay(const char *label) {
+    int ok = 0;
+    const int width = (int)(OUTLINE_WIDTH * scale120 / 120);
+    for (int i = 0; i < 10 && !ok; i++) {
+        usleep(50000);
+        wl_display_roundtrip(display);
+        screen_has_window();
+        ok = marks > 0 && bad_marks == 0;
+        for (int side = 0; check_highlight && side < 4; side++) ok = ok && highlight[side] == width;
+    }
+    if (ok) {
+        printf("%s overlay exact\n", label);
+    } else {
+        printf("%s overlay %d of %d marks bad: %s; highlight %d,%d,%d,%d\n", label, bad_marks, marks, overlay_problem,
+               highlight[0], highlight[1], highlight[2], highlight[3]);
     }
 }
 
@@ -280,6 +450,7 @@ int main(int argc, char **argv) {
     if (argc < 3) fail("usage: pixel_client <width> <height> [ssd]");
     floating_width = atoi(argv[1]);
     floating_height = atoi(argv[2]);
+    check_frame = argc > 3 && !strcmp(argv[3], "ssd");
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     display = wl_display_connect(NULL);
@@ -302,8 +473,8 @@ int main(int argc, char **argv) {
     xdg_toplevel_set_title(toplevel, "pixels");
     zxdg_toplevel_decoration_v1_set_mode(
         zxdg_decoration_manager_v1_get_toplevel_decoration(decoration_manager, toplevel),
-        argc > 3 && !strcmp(argv[3], "ssd") ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-                                            : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        check_frame ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                    : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     wl_surface_commit(surface);
     for (int i = 0; i < 3; i++) wl_display_roundtrip(display);
     printf("ready\n");
@@ -331,6 +502,11 @@ int main(int argc, char **argv) {
             line[used] = '\0';
             used = 0;
             if (!strncmp(line, "check ", 6)) check(line + 6);
+            // After a "check" of the same, unmoved window.
+            check_highlight = check_frame && !strcmp(line, "switcher");
+            mark_width = !strcmp(line, "switcher") ? 12 : !strcmp(line, "menu") ? 4 : 0;
+            if (mark_width > 0) check_overlay(line);
+            mark_width = 0;
         }
     }
 }

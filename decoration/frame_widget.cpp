@@ -183,11 +183,16 @@ DecorationFrame::DecorationFrame(QWidget *parent) : QFrame(parent) {
 
 QRect DecorationFrame::stripRect(Strip strip) const {
     const QRect content = contentRect();
+    // Split where the buttons start: past the title, so a lost column doesn't show.
+    const int split = qBound(1, button_minimize_->mapTo(this, QPoint()).x(), qMax(1, width() - 1));
+    const int bottom = content.bottom() + 1;
     switch (strip) {
-    case Strip::Top: return {0, 0, width(), content.top()};
+    case Strip::TopLeft: return {0, 0, split, content.top()};
+    case Strip::TopRight: return {split, 0, width() - split, content.top()};
     case Strip::Left: return {0, content.top(), content.left(), content.height()};
     case Strip::Right: return {content.right() + 1, content.top(), rightBorderWidth(), content.height()};
-    case Strip::Bottom: return {0, content.bottom() + 1, width(), bottomBorderHeight()};
+    case Strip::BottomLeft: return {0, bottom, split, bottomBorderHeight()};
+    case Strip::BottomRight: return {split, bottom, width() - split, bottomBorderHeight()};
     }
     return {};
 }
