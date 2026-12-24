@@ -1,7 +1,7 @@
 Changelog
 ============
 
-* Unreleased
+* Release 0.8.0 - 2026-12-24
   - Add color management (`color-management-v1`) and opt-in HDR per output (`hdr=true` in `Biome.conf`)
   - Add window hotkeys (`Super+Arrows` to snap, maximize, restore and minimize, `Alt+F4`, `Alt+Space`), rebindable along with the workspace ones under `[Keybindings]` in `Biome.conf`, and `Super+drag` / `Super+right-drag` to move and resize
   - Add drawing tablet and pen support (`tablet-v2`): pressure, tilt, erasers and tablet buttons in apps that support them, and a regular pointer everywhere else

@@ -39,10 +39,6 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
-
-No open items.
-
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 
 - **Decoration size.** `[Theme]` scale and text scale in `Biome.conf`, passed to `foresttheme`'s CSS

@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.7.0
+Version:        0.8.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -61,6 +61,24 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Thu Dec 24 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.8.0-1
+- Add color management (`color-management-v1`) and opt-in HDR per output
+  (`hdr=true` in `Biome.conf`)
+- Add window hotkeys (`Super+Arrows` to snap, maximize, restore and minimize,
+  `Alt+F4`, `Alt+Space`), rebindable along with the workspace ones under
+  `[Keybindings]` in `Biome.conf`, and `Super+drag` / `Super+right-drag` to
+  move and resize
+- Add drawing tablet and pen support (`tablet-v2`): pressure, tilt, erasers and
+  tablet buttons in apps that support them, and a regular pointer everywhere
+  else
+- Add input method support (`text-input-v3`, `input-method-v2`) for typing
+  Chinese, Japanese, Korean and more with IBus or Fcitx, and for on-screen
+  keyboards
+- Pick a slightly smaller default scale on laptop screens
+- Fix windows, their titlebars and borders, menus and the Alt+Tab switcher
+  being slightly blurry at fractional scales, depending on their position and
+  size
+
 * Fri Dec 11 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.7.0-1
 - Automatically pick a 25%%-step default HiDPI scale in `[1.0, 3.0]` from EDID
   DPI when an unconfigured monitor connects, with sanity guards so TVs and
