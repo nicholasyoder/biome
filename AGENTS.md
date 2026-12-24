@@ -21,7 +21,8 @@ greetd is started via the `greetd.service.d/50-forest.conf` drop-in with `--conf
   listeners and an `X_finish()` teardown — not file-scope statics. See
   architecture-notes "Module state and teardown".
 - `ctest` in `build/` runs unit and headless integration tests
-  (`tests/integration/run.sh`; `KEEP=1` keeps the logs).
+  (helpers in `tests/integration/run.sh`, one file per scenario in
+  `scenarios/`; `KEEP=1` keeps the logs).
 - `calloc`'d structs (`BiomeOutput`, `BiomeLayerSurface`, …) must stay POD plus
   `wl_listener`s: no `std::string`/`std::vector` members (`free()` skips
   destructors).

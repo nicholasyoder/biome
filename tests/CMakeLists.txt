@@ -24,6 +24,13 @@ add_executable(output_scale_test
 target_include_directories(output_scale_test PRIVATE ${CMAKE_SOURCE_DIR})
 add_test(NAME output_scale COMMAND output_scale_test)
 
+add_executable(pixel_align_test
+    pixel_align_test.cpp
+    ${CMAKE_SOURCE_DIR}/core/pixel_align.cpp
+)
+target_include_directories(pixel_align_test PRIVATE ${CMAKE_SOURCE_DIR})
+add_test(NAME pixel_align COMMAND pixel_align_test)
+
 add_executable(touchpad_config_test
     touchpad_config_test.cpp
     ${CMAKE_SOURCE_DIR}/core/config.cpp
@@ -125,7 +132,7 @@ add_test(NAME versions COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_SOURCE_DIR}
 
 add_subdirectory(fuzz)
 
-# Headless integration scenarios (tests/integration/run.sh).
+# Headless integration tests: one per file in tests/integration/scenarios.
 find_program(DBUS_RUN_SESSION dbus-run-session)
 option(BIOME_INTEGRATION_TESTS "Headless biome integration tests (needs dbus-run-session)" ON)
 if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
@@ -133,6 +140,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     set(itest_protocols
         "${WAYLAND_PROTOCOLS_DATADIR}/stable/presentation-time/presentation-time.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/stable/tablet/tablet-v2.xml"
+        "${WAYLAND_PROTOCOLS_DATADIR}/stable/viewporter/viewporter.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/stable/xdg-shell/xdg-shell.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/color-representation/color-representation-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/ext-data-control/ext-data-control-v1.xml"
@@ -141,6 +149,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/ext-session-lock/ext-session-lock-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/ext-workspace/ext-workspace-v1.xml"
+        "${WAYLAND_PROTOCOLS_DATADIR}/staging/fractional-scale/fractional-scale-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/security-context/security-context-v1.xml"
         "${WAYLAND_PROTOCOLS_DATADIR}/staging/xdg-activation/xdg-activation-v1.xml"
@@ -171,6 +180,10 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     target_include_directories(biome_test_client PRIVATE ${itest_dir})
     target_link_libraries(biome_test_client PRIVATE PkgConfig::WAYLAND_CLIENT)
 
+    add_executable(biome_pixel_client integration/pixel_client.c ${itest_sources})
+    target_include_directories(biome_pixel_client PRIVATE ${itest_dir})
+    target_link_libraries(biome_pixel_client PRIVATE PkgConfig::WAYLAND_CLIENT)
+
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
     add_executable(biome_portal_test integration/portal_test.c)
     target_link_libraries(biome_portal_test PRIVATE PkgConfig::GIO)
@@ -178,7 +191,9 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts wm-hotkeys supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale tablet text-input)
+    file(GLOB itest_scenarios CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/integration/scenarios/*.sh")
+    foreach(scenario_file ${itest_scenarios})
+        get_filename_component(scenario ${scenario_file} NAME_WE)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})

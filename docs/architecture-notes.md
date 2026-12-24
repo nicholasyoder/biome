@@ -915,6 +915,28 @@ external theme without one gets unstyled menus. `builtin.qss` carries a copy.
 Icon `url()`s must be absolute paths (Qt resolves relative ones against the
 process cwd). Built-in `:/biome/decoration/icons/*.svg` are dark-coloured.
 
+## Pixel-exact windows (`core/pixel_align.*`, `core/pixel_crop.*`)
+
+`wlr_scene` rounds both edges of a box while clients round only its length, so
+at fractional scales a quarter of offsets per axis draw a buffer one pixel off
+its size, resampling (blurring) it. Two fixes, by direction:
+
+- **Buffer a pixel too big** (the only case at 1.5 and 2.5): `PixelExactCrop`
+  cuts off its last row/column while the scene renders. Covers every client
+  surface drawn at the output's scale, on each output, mid-drag too. It writes
+  `src_box` directly and restores it after: `wlr_scene_buffer_set_source_box()`
+  would damage the whole window on every commit.
+- **Buffer a pixel too small** (about 6% per axis at 1.25 and 1.75): geometry
+  has to change. Floating xdg windows are nudged by 1 on commit, grab end and
+  layout changes. Maximized and snapped ones grow by 1 under their titlebar or
+  the panel; shrinking them instead showed the wallpaper through the gap.
+
+Scales that aren't multiples of 0.25 are best effort. X11 windows are drawn at
+1x and scaled anyway. Biome's own decoration strips aren't covered yet.
+
+`integration.fractional-sharpness` checks this with a noise-filled window; a
+smooth pattern would hide most of the resampling.
+
 ## Testing & fuzzing (`tests/`, `tests/fuzz/`)
 
 - **Headless integration suite (`tests/integration/`):** runs under

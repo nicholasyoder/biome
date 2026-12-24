@@ -253,6 +253,10 @@ void toplevel_sync_position(BiomeToplevel *toplevel, int x, int y);
 // instead of setting scene_tree's position directly.
 void toplevel_set_position(BiomeToplevel *toplevel, int x, int y);
 
+// Nudges a floating xdg window by a pixel in the rare case its buffer couldn't
+// be drawn sharp where it is (see core/pixel_align.h). No-op during a grab.
+void toplevel_align_to_pixels(BiomeToplevel *toplevel);
+
 // Keyboard focus (plus X11 stacking). Always enters the role surface, never a
 // hit-tested subsurface, which caused spurious leaves that closed popups.
 void focus_toplevel(BiomeToplevel *toplevel);

@@ -5,6 +5,7 @@
 #include "core/cursor.h"
 #include "core/keybindings.h"
 #include "core/output.h"
+#include "core/pixel_align.h"
 #include "core/text_input.h"
 #include "desktop/app_icon.h"
 #include "desktop/decoration_bridge.h"
@@ -118,6 +119,32 @@ void toplevel_set_position(BiomeToplevel *toplevel, int x, int y) {
     wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
     foreign_toplevel_update_outputs(toplevel);
     text_input_update_popups(toplevel->server);
+}
+
+void toplevel_align_to_pixels(BiomeToplevel *toplevel) {
+    BiomeServer *server = toplevel->server;
+    // X11 clients draw at 1x and are scaled anyway.
+    if (toplevel->type != BiomeToplevelType::Xdg || !toplevel->placed || toplevel->maximized ||
+            toplevel->fullscreen || toplevel->snap_zone != SnapZone::None || toplevel->reposition_pending ||
+            server->grab.toplevel == toplevel) {
+        return;
+    }
+    wlr_output *output = toplevel_content_output(toplevel);
+    if (output == nullptr) {
+        return;
+    }
+    wlr_box out_box, geo;
+    wlr_output_layout_get_box(server->output_layout, output, &out_box);
+    toplevel_get_geometry(toplevel, &geo);
+    const wlr_surface_state &surface = toplevel->xdg_toplevel->base->surface->current;
+    // The surface's origin, which with client-side shadows is outside the geometry.
+    const int x = toplevel->scene_tree->node.x + decoration_border_width(toplevel, false) - geo.x - out_box.x;
+    const int y = toplevel->scene_tree->node.y + decoration_titlebar_height(toplevel, false) - geo.y - out_box.y;
+    const int dx = pixel_sharp_offset(x, surface.width, output->scale) - x;
+    const int dy = pixel_sharp_offset(y, surface.height, output->scale) - y;
+    if (dx != 0 || dy != 0) {
+        toplevel_set_position(toplevel, toplevel->scene_tree->node.x + dx, toplevel->scene_tree->node.y + dy);
+    }
 }
 
 void set_toplevel_focused(BiomeToplevel *toplevel, bool focused) {
@@ -469,6 +496,19 @@ void place_new_toplevel(BiomeToplevel *toplevel) {
     update_toplevel_visibility(toplevel);
 }
 
+// Tucks a tiled xdg content box's top/left edge under the frame or panel by a
+// pixel in the rare case it couldn't be drawn sharp (see pixel_align.h).
+static wlr_box pixel_sharp_content(BiomeToplevel *toplevel, wlr_output *output, wlr_box content) {
+    if (toplevel->type != BiomeToplevelType::Xdg || output == nullptr) {
+        return content;
+    }
+    wlr_box out_box;
+    wlr_output_layout_get_box(toplevel->server->output_layout, output, &out_box);
+    const int dx = pixel_sharp_growth(content.x - out_box.x, content.width, output->scale);
+    const int dy = pixel_sharp_growth(content.y - out_box.y, content.height, output->scale);
+    return {content.x - dx, content.y - dy, content.width + dx, content.height + dy};
+}
+
 // Maximized content box on `output` - the full output layout extents if
 // it's nullptr.
 static wlr_box maximize_box_on(BiomeToplevel *toplevel, wlr_output *output) {
@@ -498,7 +538,7 @@ static wlr_box maximize_box_on(BiomeToplevel *toplevel, wlr_output *output) {
         box.width - left - right,
         box.height - top - bottom,
     };
-    return content;
+    return pixel_sharp_content(toplevel, output, content);
 }
 
 // Called before toplevel->maximized flips to true, so it still reflects the
@@ -648,7 +688,7 @@ static wlr_box snap_target_box(BiomeToplevel *toplevel, SnapZone zone, wlr_outpu
     if (content.width <= 0 || content.height <= 0) {
         return {};
     }
-    return content;
+    return pixel_sharp_content(toplevel, output, content);
 }
 
 void toplevel_clear_snap(BiomeToplevel *toplevel) {
@@ -1056,6 +1096,7 @@ void toplevels_relocate_for_layout(BiomeServer *server) {
         if (changed && toplevel == server->grab.toplevel) {
             reset_cursor_mode(server);
         }
+        toplevel_align_to_pixels(toplevel);
         // Unmoved windows can still gain/lose an output that moved or toggled.
         foreign_toplevel_update_outputs(toplevel);
     }

@@ -142,10 +142,14 @@ static void cursor_shape_manager_request_set_shape(wl_listener *listener, void *
 }
 
 void reset_cursor_mode(BiomeServer *server) {
+    BiomeToplevel *released = server->grab.toplevel;
     server->grab.mode = BiomeCursorMode::Passthrough;
     server->grab.toplevel = nullptr;
     server->grab.from_menu = false;
     snap_preview_hide(server);
+    if (released != nullptr) {
+        toplevel_align_to_pixels(released);
+    }
 }
 
 static void drag_icon_tree_handle_destroy(wl_listener *listener, void *data) {

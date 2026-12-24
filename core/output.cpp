@@ -10,6 +10,7 @@
 #include "core/output_management.h"
 #include "core/output_power.h"
 #include "core/output_scale.h"
+#include "core/pixel_crop.h"
 #include "desktop/ext_workspace.h"
 #include "desktop/idle.h"
 #include "desktop/layer_shell.h"
@@ -336,7 +337,11 @@ static bool output_commit_scene(BiomeOutput *output, wlr_scene_output *scene_out
         output->hdr = output_state_set_hdr(output->wlr, &state);
         wlr_output_lock_attach_render(output->wlr, true);
     }
-    bool committed = wlr_scene_output_build_state(scene_output, &state, &options);
+    bool committed;
+    {
+        PixelExactCrop crop(scene_output);
+        committed = wlr_scene_output_build_state(scene_output, &state, &options);
+    }
     if (apply_hdr) {
         wlr_output_lock_attach_render(output->wlr, false);
     }
