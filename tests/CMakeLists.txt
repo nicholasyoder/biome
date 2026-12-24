@@ -158,6 +158,7 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
         "${WAYLAND_PROTOCOLS_DATADIR}/unstable/text-input/text-input-unstable-v3.xml"
         "${CMAKE_SOURCE_DIR}/protocol/input-method-unstable-v2.xml"
         "${CMAKE_SOURCE_DIR}/protocol/virtual-keyboard-unstable-v1.xml"
+        "${CMAKE_SOURCE_DIR}/protocol/wlr-foreign-toplevel-management-unstable-v1.xml"
         "${CMAKE_SOURCE_DIR}/protocol/wlr-layer-shell-unstable-v1.xml"
         "${CMAKE_SOURCE_DIR}/protocol/wlr-output-management-unstable-v1.xml"
         "${CMAKE_SOURCE_DIR}/protocol/wlr-output-power-management-unstable-v1.xml"
@@ -195,7 +196,9 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     foreach(scenario_file ${itest_scenarios})
         get_filename_component(scenario ${scenario_file} NAME_WE)
         add_test(NAME integration.${scenario}
-            COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
+            COMMAND ${DBUS_RUN_SESSION}
+                --config-file=${CMAKE_CURRENT_SOURCE_DIR}/integration/session-bus.conf --
+                ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})
         set_tests_properties(integration.${scenario} PROPERTIES TIMEOUT 60)
     endforeach()

@@ -942,6 +942,8 @@ smooth pattern would hide most of the resampling.
 - **Headless integration suite (`tests/integration/`):** runs under
   `dbus-run-session` with `WLR_BACKENDS=headless WLR_RENDERER=pixman` in both
   local `ctest` and `biome.spec` `%check` (`BIOME_INTEGRATION_TESTS=ON`).
+  `session-bus.conf` has no service directories, so tests can't activate the
+  host's D-Bus services.
   `GlobalShortcuts` is exercised by `biome_portal_test` over GLib/GDBus
   (matching `xdg-desktop-portal`'s wire layer) rather than QtDBus, covering
   signatures, optional `description`, bind policy, collisions, `Session.Close`,
