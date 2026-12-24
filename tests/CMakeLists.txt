@@ -125,7 +125,7 @@ add_test(NAME versions COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_SOURCE_DIR}
 
 add_subdirectory(fuzz)
 
-# Headless integration scenarios (tests/integration/run.sh).
+# Headless integration tests: one per file in tests/integration/scenarios.
 find_program(DBUS_RUN_SESSION dbus-run-session)
 option(BIOME_INTEGRATION_TESTS "Headless biome integration tests (needs dbus-run-session)" ON)
 if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
@@ -178,7 +178,9 @@ if(BIOME_INTEGRATION_TESTS AND DBUS_RUN_SESSION)
     add_library(biome_test_shim MODULE integration/shim.c)
     target_link_libraries(biome_test_shim PRIVATE PkgConfig::WLROOTS ${CMAKE_DL_LIBS})
 
-    foreach(scenario startup-exit sigterm remap lock-outputs-off lock-unplug lock-hardening overlay-shortcuts workspaces presentation virtual-input data-control security-context renderer-lost explicit-sync shortcuts-inhibit surface-protocols activation-urgent switcher switcher-held-tab shared-locks global-shortcuts wm-hotkeys supervise-recovery supervise-lock-recovery supervise-limits-and-orphans frame-pacing commit-fence vulkan-renderer vrr auto-scale tablet text-input)
+    file(GLOB itest_scenarios CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/integration/scenarios/*.sh")
+    foreach(scenario_file ${itest_scenarios})
+        get_filename_component(scenario ${scenario_file} NAME_WE)
         add_test(NAME integration.${scenario}
             COMMAND ${DBUS_RUN_SESSION} -- ${CMAKE_CURRENT_SOURCE_DIR}/integration/run.sh
                 $<TARGET_FILE:biome> $<TARGET_FILE:biome_test_client> $<TARGET_FILE:biome_test_shim> ${scenario})
