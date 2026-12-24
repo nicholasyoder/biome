@@ -1,0 +1,30 @@
+# The versions bumped by hand for a release must agree: cmake -DREPO=<dir> -P check_versions.cmake
+function(find_version file regex out)
+    file(READ ${REPO}/${file} text)
+    if(NOT text MATCHES "${regex}")
+        message(FATAL_ERROR "No version found in ${file}")
+    endif()
+    set(${out} ${CMAKE_MATCH_1} PARENT_SCOPE)
+endfunction()
+
+find_version(CMakeLists.txt "project\\(biome VERSION ([0-9.]+)" cmake)
+find_version(packaging/biome.spec "\nVersion:[ \t]*([0-9.]+)" spec)
+find_version(README.md "biome-([0-9.]+)\\.tar\\.gz" readme)
+find_version(docs/changelog.md "\n\\* Release ([0-9.]+) - " changelog)
+
+if(NOT spec VERSION_EQUAL readme)
+    message(SEND_ERROR "biome.spec has ${spec} but README.md has ${readme}")
+endif()
+if(NOT spec VERSION_EQUAL changelog)
+    message(SEND_ERROR "biome.spec has ${spec} but the latest release in docs/changelog.md is ${changelog}")
+endif()
+
+# Development builds may already have the next version.
+file(READ ${REPO}/docs/changelog.md text)
+if(text MATCHES "\n\\* Unreleased\n")
+    if(cmake VERSION_LESS spec)
+        message(SEND_ERROR "CMakeLists.txt has ${cmake}, older than ${spec} in biome.spec")
+    endif()
+elseif(NOT cmake VERSION_EQUAL spec)
+    message(SEND_ERROR "CMakeLists.txt has ${cmake} but biome.spec has ${spec}")
+endif()

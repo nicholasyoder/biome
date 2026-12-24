@@ -120,6 +120,9 @@ add_executable(frame_clock_test
 target_include_directories(frame_clock_test PRIVATE ${CMAKE_SOURCE_DIR})
 add_test(NAME frame_clock COMMAND frame_clock_test)
 
+add_test(NAME versions COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_SOURCE_DIR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_versions.cmake)
+
 add_subdirectory(fuzz)
 
 # Headless integration scenarios (tests/integration/run.sh).
