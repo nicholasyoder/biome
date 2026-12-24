@@ -369,6 +369,26 @@ grab ring: four 0-alpha `wlr_scene_rect`s under the strips. `wlr_scene` skips
 0-alpha rects when rendering but still hit-tests them, so they cost nothing to
 draw. `DecorationFrame::hitTest` takes negative / past-edge coordinates for them.
 
+## Window shadows (`decoration/shadow.*`, `desktop/decoration_bridge.cpp`)
+
+Floating server-decorated windows only; client-decorated ones draw their own.
+The theme sets these on `#biomeFrame` (unitless logical pixels, limited to 64):
+
+| Property | Meaning |
+|---|---|
+| `qproperty-shadowColor` | Color; its alpha is the opacity |
+| `qproperty-shadowBlur` | Fade-out distance, like CSS's blur radius. 0 (default) = no shadow |
+| `qproperty-shadowRadius` | Corner radius; at least the frame's largest, or corners show a gap |
+| `qproperty-shadowOffsetX`, `qproperty-shadowOffsetY` | Shift right/down |
+
+- Four corner images and four 1 px wide edges that `wlr_scene` stretches, so a
+  resize redraws and uploads nothing. Windows share the rendered images.
+- Nothing is drawn under the frame, where a translucent client would show it.
+- `shadow_floating` keeps its old value while `reposition_pending`, so the
+  shadow changes together with the frame.
+- Qt never resets a `qproperty` whose rule stopped matching, so
+  `DecorationFrame::repolish()` does.
+
 ## Shared lock keys (`core/input.cpp`)
 
 Caps Lock and Num Lock are shared across physical keyboards: a change on one
@@ -899,7 +919,7 @@ external theme without one gets unstyled menus. `builtin.qss` carries a copy.
 
 | Selector | Widget |
 |---|---|
-| `biome_decoration--DecorationFrame#biomeFrame` | Whole frame; props `focused`, `urgent`, `biomeMaximized` |
+| `biome_decoration--DecorationFrame#biomeFrame` | Whole frame; props `focused`, `urgent`, `biomeMaximized`; `qproperty-shadow*` (see Window shadows) |
 | `QWidget#biomeTitlebar` | Titlebar |
 | `QLabel#biomeTitle` | Title text |
 | `QToolButton#biomeTitleIcon` | App icon |

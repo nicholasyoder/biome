@@ -8,7 +8,9 @@
 
 #include "layout.h" // Region
 #include "renderer.h" // IconImage
+#include "shadow.h"
 
+#include <QColor>
 #include <QIcon>
 #include <QLabel>
 #include <QString>
@@ -80,6 +82,12 @@ private:
 
 class DecorationFrame : public QFrame {
     Q_OBJECT
+    // Set by the theme (qproperty-*), in logical pixels. No shadow by default.
+    Q_PROPERTY(QColor shadowColor MEMBER shadow_color_)
+    Q_PROPERTY(int shadowBlur MEMBER shadow_blur_)
+    Q_PROPERTY(int shadowRadius MEMBER shadow_radius_)
+    Q_PROPERTY(int shadowOffsetX MEMBER shadow_offset_x_)
+    Q_PROPERTY(int shadowOffsetY MEMBER shadow_offset_y_)
 
 public:
     explicit DecorationFrame(QWidget *parent = nullptr);
@@ -100,6 +108,13 @@ public:
         int left = 0, top = 0, right = 0, bottom = 0;
     };
     const Metrics &metrics(bool maximized);
+    // The theme's shadow for the current state, limited to sane sizes.
+    ShadowStyle shadowStyle() const;
+
+    // Reapplies the QSS of the whole tree. Shadow values start from their
+    // defaults, as Qt leaves a qproperty alone once no rule sets it.
+    void repolish();
+
     // Call after anything that can resize the edges (theme reload).
     void invalidateMetrics() { metrics_valid_ = false; }
 
@@ -150,6 +165,11 @@ private:
     QWidget *content_spacer_ = nullptr;
     Metrics metrics_[2];
     bool metrics_valid_ = false;
+    QColor shadow_color_;
+    int shadow_blur_ = 0;
+    int shadow_radius_ = 0;
+    int shadow_offset_x_ = 0;
+    int shadow_offset_y_ = 0;
 };
 
 } // namespace biome_decoration

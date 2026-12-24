@@ -3,7 +3,12 @@
 
 biome_decoration--DecorationFrame#biomeFrame {
     background: transparent;
+    qproperty-shadowBlur: 24;
+    qproperty-shadowOffsetY: 6;
+    qproperty-shadowRadius: 3;
 }
+biome_decoration--DecorationFrame#biomeFrame { qproperty-shadowColor: rgba(0, 0, 0, 60%); }
+biome_decoration--DecorationFrame#biomeFrame[focused="false"] { qproperty-shadowColor: rgba(0, 0, 0, 35%); }
 
 QWidget#biomeTitlebar,
 biome_decoration--DecorationBorder {

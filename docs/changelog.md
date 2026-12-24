@@ -1,6 +1,9 @@
 Changelog
 ============
 
+* Unreleased
+  - Add drop shadows to floating windows, with color, opacity, blur and offset set by the theme
+
 * Release 0.8.0 - 2026-12-24
   - Add color management (`color-management-v1`) and opt-in HDR per output (`hdr=true` in `Biome.conf`)
   - Add window hotkeys (`Super+Arrows` to snap, maximize, restore and minimize, `Alt+F4`, `Alt+Space`), rebindable along with the workspace ones under `[Keybindings]` in `Biome.conf`, and `Super+drag` / `Super+right-drag` to move and resize

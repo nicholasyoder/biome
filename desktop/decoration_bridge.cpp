@@ -74,11 +74,62 @@ static void update_resize_borders(BiomeToplevel *toplevel, int frame_w, int fram
     }
 }
 
+// Clicks on a shadow go to whatever is below it.
+static bool shadow_accepts_input(wlr_scene_buffer *buffer, double *sx, double *sy) {
+    (void)buffer;
+    (void)sx;
+    (void)sy;
+    return false;
+}
+
+static void create_shadow(BiomeToplevel *toplevel) {
+    toplevel->shadow_tree = wlr_scene_tree_create(toplevel->scene_tree);
+    wlr_scene_node_lower_to_bottom(&toplevel->shadow_tree->node);
+    wlr_scene_node_set_enabled(&toplevel->shadow_tree->node, false);
+    for (wlr_scene_buffer *&node : toplevel->shadow_nodes) {
+        node = wlr_scene_buffer_create(toplevel->shadow_tree, nullptr);
+        node->point_accepts_input = shadow_accepts_input;
+    }
+}
+
+// Fits the current shadow around a client of width x height.
+static void update_shadow(BiomeToplevel *toplevel, int width, int height) {
+    if (!toplevel->reposition_pending) {
+        toplevel->shadow_floating = !toplevel->maximized && toplevel->snap_zone == SnapZone::None;
+    }
+    const auto &shadow = toplevel->shadow;
+    const bool shown = shadow != nullptr && toplevel->shadow_floating && width > 0 && height > 0;
+    wlr_scene_node_set_enabled(&toplevel->shadow_tree->node, shown);
+    if (!shown) {
+        return;
+    }
+    const auto &edges = toplevel->decoration_frame->metrics(false);
+    const auto pieces = biome_decoration::shadow_pieces(
+        *shadow, edges.left + width + edges.right, edges.top + height + edges.bottom);
+    for (int i = 0; i < biome_decoration::kShadowPieceCount; ++i) {
+        wlr_scene_buffer *node = toplevel->shadow_nodes[i];
+        const auto &[rect, source] = pieces[i];
+        if (toplevel->shadow_shown != shadow) {
+            set_scene_frame(node, {shadow->images[i], rect.width(), rect.height()});
+        }
+        wlr_scene_node_set_enabled(&node->node, !rect.isEmpty());
+        if (rect.isEmpty()) {
+            continue;
+        }
+        const wlr_fbox src = {source.x(), source.y(), source.width(), source.height()};
+        wlr_scene_buffer_set_source_box(node, &src);
+        wlr_scene_buffer_set_dest_size(node, rect.width(), rect.height());
+        wlr_scene_node_set_position(&node->node, rect.x(), rect.y());
+    }
+    toplevel->shadow_shown = shadow;
+}
+
 static void clear_decoration_strips(BiomeToplevel *toplevel) {
     for (wlr_scene_buffer *strip : toplevel->decoration_strips) {
         wlr_scene_buffer_set_buffer(strip, nullptr);
     }
     update_resize_borders(toplevel, 0, 0, false);
+    wlr_scene_node_set_enabled(&toplevel->shadow_tree->node, false);
 }
 
 static void decoration_rescale_idle(void *data) {
@@ -106,6 +157,7 @@ static void handle_decoration_outputs_update(wl_listener *listener, void *data) 
 
 void create_toplevel_decoration(BiomeToplevel *toplevel) {
     toplevel->decoration_frame = biome_decoration::create_decoration_frame();
+    create_shadow(toplevel);
     static constexpr float kTransparent[4] = {0.f, 0.f, 0.f, 0.f};
     for (wlr_scene_rect *&rect : toplevel->resize_borders) {
         rect = wlr_scene_rect_create(toplevel->scene_tree, 0, 0, kTransparent);
@@ -197,6 +249,7 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
             toplevel->last_decoration_icon_serial == toplevel->icon_serial &&
             toplevel->last_decoration_title_serial == toplevel->title_serial;
     if (frame_same && titlebar_same) {
+        update_shadow(toplevel, width, height); // snapping may not change the size
         return;
     }
 
@@ -227,7 +280,9 @@ void render_toplevel_decoration(BiomeToplevel *toplevel) {
 
     if (!frame_same) {
         update_resize_borders(toplevel, widget->width(), widget->height(), !render_maximized);
+        toplevel->shadow = biome_decoration::window_shadow(widget->shadowStyle(), toplevel->decoration_scale);
     }
+    update_shadow(toplevel, width, height);
 
     toplevel->decoration_rendered_once = true;
     toplevel->last_decoration_width = width;
@@ -254,6 +309,7 @@ void rerender_all_decorations(BiomeServer *server) {
     BiomeToplevel *toplevel;
     wl_list_for_each(toplevel, &server->toplevels, link) {
         toplevel->decoration_rendered_once = false;
+        toplevel->shadow_shown = nullptr;
         if (toplevel->placed) {
             render_toplevel_decoration(toplevel);
         }
@@ -276,6 +332,7 @@ void reload_decoration_theme(BiomeServer *server, const QString &dir, const QStr
     biome_decoration::load_decoration_theme(dir, name, accent);
 
     for (auto &[tl, origin] : origins) {
+        tl->decoration_frame->repolish();
         tl->decoration_frame->layoutFor(200, 200);
         tl->decoration_frame->invalidateMetrics();
         tl->decoration_rendered_once = false;

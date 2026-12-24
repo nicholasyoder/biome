@@ -10,6 +10,7 @@
 #include "core/server.h"
 #include "decoration/layout.h" // biome_decoration::Region
 #include "decoration/renderer.h" // biome_decoration::IconImage
+#include "decoration/shadow.h"
 
 #include <memory>
 
@@ -87,6 +88,12 @@ struct BiomeToplevel {
     wlr_scene_buffer *decoration_strips[biome_decoration::kStripCount] = {};
     // 0-alpha outside resize grab rects (kOutsideResizeBorder); skipped by wlr_scene renderer.
     wlr_scene_rect *resize_borders[4] = {};
+    // Drop shadow, below everything else in scene_tree. Only for floating windows.
+    wlr_scene_tree *shadow_tree = nullptr;
+    wlr_scene_buffer *shadow_nodes[biome_decoration::kShadowPieceCount] = {};
+    std::shared_ptr<const biome_decoration::Shadow> shadow; // for the last rendered state; null = none
+    std::shared_ptr<const biome_decoration::Shadow> shadow_shown; // whose images the nodes have
+    bool shadow_floating = false; // as on screen, i.e. lags behind while reposition_pending
     bool focused = false; // drives which QSS [focused=...] state gets applied
 
     // This window's own QSS-styled frame widget (desktop/decoration_bridge.h).

@@ -13,6 +13,8 @@ add_library(biome_decoration STATIC
     frame_widget.cpp
     renderer.h
     renderer.cpp
+    shadow.h
+    shadow.cpp
     switcher.h
     switcher.cpp
     switcher_highlight.h
