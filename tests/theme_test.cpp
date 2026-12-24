@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include "decoration/shadow.h"
 #include "decoration/theme.h"
 
 #include <QApplication>
@@ -132,6 +133,48 @@ int main(int argc, char **argv) {
     expect(QApplication::palette().color(QPalette::Window)
             == QApplication::style()->standardPalette().color(QPalette::Window),
         "missing theme resets palette to standard");
+
+    // Shadow values come from the theme, are limited, and don't outlive their rules.
+    write_file(dir + "/shadow/theme.conf", "[General]\nname=Shadow\n");
+    write_file(dir + "/shadow/biome.css",
+        "#biomeFrame { qproperty-shadowBlur: 20; qproperty-shadowRadius: 9999; qproperty-shadowOffsetY: 5; }\n"
+        "#biomeFrame[focused=\"true\"] { qproperty-shadowColor: rgba(10, 20, 30, 50%); }\n");
+    {
+        using namespace biome_decoration;
+        load_decoration_theme(dir, QStringLiteral("shadow"));
+        std::unique_ptr<DecorationFrame> frame(create_decoration_frame());
+        const ShadowStyle style = frame->shadowStyle();
+        expect(style.color.red() == 10 && qAbs(style.color.alpha() - 127) <= 1, "shadow colour and opacity");
+        expect(style.blur == 20 && style.radius == 64 && style.offset_x == 0 && style.offset_y == 5, "shadow sizes");
+        frame->setFocusedState(false);
+        expect(!frame->shadowStyle().visible(), "shadow colour resets once its rule stops matching");
+        load_decoration_theme(dir, QStringLiteral("biome-only"));
+        frame->repolish();
+        expect(frame->shadowStyle() == ShadowStyle{}, "no shadow in a theme without one");
+        expect(window_shadow({}, 1.0) == nullptr, "invisible style has no shadow");
+
+        const auto shadow = window_shadow({QColor(0, 0, 0, 128), 20, 4, 0, 5}, 1.25);
+        expect(shadow == window_shadow({QColor(0, 0, 0, 128), 20, 4, 0, 5}, 1.25), "shadow is cached");
+        for (const QSize size : {QSize(400, 300), QSize(31, 17), QSize(400, 20)}) {
+            const QRect inner(QPoint(0, 0), size), outer = inner.adjusted(-20, -15, 20, 25);
+            QRect bounds;
+            int area = 0;
+            for (const ShadowPiece &piece : shadow_pieces(*shadow, size.width(), size.height())) {
+                bounds |= piece.rect;
+                const QRect inside = piece.rect & inner;
+                area += piece.rect.width() * piece.rect.height() - inside.width() * inside.height();
+            }
+            expect(bounds == outer, "shadow reaches blur + offset past the frame");
+            expect(area == outer.width() * outer.height() - size.width() * size.height(),
+                "shadow pieces cover the outside exactly once");
+        }
+        // Clear at the outer corner, half opacity on a straight edge, clear under the frame.
+        const QImage &corner = shadow->images[0];
+        expect(qAlpha(corner.pixel(0, 0)) == 0, "shadow fades out");
+        expect(qAlpha(corner.pixel(corner.width() - 1, corner.height() - 1)) == 0, "no shadow under the frame");
+        const QImage &left = shadow->images[3];
+        expect(qAbs(qAlpha(left.pixel(left.width() - 1, 0)) - 64) <= 5, "shadow is at half strength at its edge");
+    }
 
     if (failures != 0) {
         return EXIT_FAILURE;

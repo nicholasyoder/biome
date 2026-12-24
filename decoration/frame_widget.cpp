@@ -308,6 +308,18 @@ Region DecorationFrame::hitTest(
     return Region::None; // content_spacer_ (the client's surface), or nothing
 }
 
+ShadowStyle DecorationFrame::shadowStyle() const {
+    constexpr int kMax = 64; // bounds the images and the redrawn area
+    return {shadow_color_, qBound(0, shadow_blur_, kMax), qBound(0, shadow_radius_, kMax),
+        qBound(-kMax, shadow_offset_x_, kMax), qBound(-kMax, shadow_offset_y_, kMax)};
+}
+
+void DecorationFrame::repolish() {
+    shadow_color_ = QColor();
+    shadow_blur_ = shadow_radius_ = shadow_offset_x_ = shadow_offset_y_ = 0;
+    repolish_tree(this);
+}
+
 void DecorationFrame::setFocusedState(bool focused) {
     if (property("focused").toBool() == focused) {
         return;
@@ -316,7 +328,7 @@ void DecorationFrame::setFocusedState(bool focused) {
     // Descendant selectors keyed off #biomeFrame[focused="..."] need their
     // own repolish - Qt's per-widget stylesheet cache isn't invalidated just
     // because an ancestor's dynamic property changed.
-    repolish_tree(this);
+    repolish();
 }
 
 void DecorationFrame::setUrgentState(bool urgent) {
@@ -324,7 +336,7 @@ void DecorationFrame::setUrgentState(bool urgent) {
         return;
     }
     setProperty("urgent", urgent);
-    repolish_tree(this);
+    repolish();
 }
 
 void DecorationFrame::setMaximizedState(bool maximized) {
@@ -338,7 +350,7 @@ void DecorationFrame::setMaximizedState(bool maximized) {
     }
     setProperty("biomeMaximized", maximized);
     // Unlike setFocusedState(), these rules can change border sizes, not just paint.
-    repolish_tree(this);
+    repolish();
     flush_layouts();
 }
 
