@@ -12,6 +12,8 @@
 #include <QColor>
 #include <QString>
 
+#include <optional>
+
 // Edge sizes from the theme (0 if undecorated). maximized: which
 // [biomeMaximized] state, i.e. the current or target one.
 int decoration_border_width(const BiomeToplevel *toplevel, bool maximized);
@@ -26,7 +28,7 @@ void create_toplevel_decoration(BiomeToplevel *toplevel);
 void destroy_toplevel_decoration(BiomeToplevel *toplevel);
 
 // Re-renders after a size, focus, title, icon or hover/press change; a
-// titlebar-only change re-renders only the top strip.
+// titlebar-only change re-renders only the titlebar strips.
 void render_toplevel_decoration(BiomeToplevel *toplevel);
 
 // Re-uploads every placed toplevel's decoration strips (e.g. after a renderer reset).
@@ -37,6 +39,9 @@ void rerender_all_decorations(BiomeServer *server);
 // each window's content in place and re-fitting maximized/fullscreen ones.
 void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name,
                              const QColor &accent = {});
+
+// Which strip of a window frame buffer is, if any.
+std::optional<biome_decoration::Strip> decoration_strip_of(const wlr_scene_buffer *buffer);
 
 // For a node from scene_node_at (desktop/toplevel.h).
 BiomeToplevel *decoration_toplevel_at_node(

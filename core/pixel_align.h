@@ -11,6 +11,9 @@
 // Physical length of the buffer a client draws at exactly `scale`.
 int pixel_buffer_length(int length, float scale);
 
+// Physical length wlr_scene draws a box at.
+int pixel_drawn_length(int offset, int length, float scale);
+
 // Drawn length minus buffer length: -1, 0 or 1. Only 1 can't be drawn sharp.
 int pixel_excess(int offset, int length, float scale);
 

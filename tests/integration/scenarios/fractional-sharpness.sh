@@ -2,6 +2,7 @@
 
 # Client buffers must reach the screen pixel for pixel at every scale, wherever
 # the window ends up, and a maximized one must leave no gap at the screen edges.
+# So must Biome's own frame, outline included.
 # The sizes cover each rounding case at quarter scales; tiled windows don't
 # depend on them, only on the decoration.
 if [ -z "${SHARPNESS_SCALE:-}" ]; then
@@ -34,11 +35,35 @@ check() {
     echo "check $1" >&3
     wait_for "$LOG" "^$1 (in)?exact" 10 || fail "scale $scale: no result for $1"
     grep -q "^$1 exact" "$LOG" || { echo "scale $scale $window: $(grep "^$1 " "$LOG")"; bad=1; }
+    case $window in *ssd)
+        wait_for "$LOG" "^$1 frame " || fail "scale $scale: no frame result for $1"
+        grep -q "^$1 frame exact" "$LOG" || { echo "scale $scale $window: $(grep "^$1 frame" "$LOG")"; bad=1; }
+    esac
 }
 
 bad=0
+# Flat colours, known to pixel_client. Lengths that are multiples of 4 are whole
+# pixels at quarter scales, so Qt blends nothing itself; the strips' own sizes are not.
+mkdir -p "$RT/themes/flat"
+printf '[General]\nname=Flat\n' > "$RT/themes/flat/theme.conf"
+cat > "$RT/themes/flat/biome.css" <<'EOF'
+QWidget#biomeTitlebar, biome_decoration--DecorationBorder { background: #00ff00; border: 0px solid #0000ff; }
+QWidget#biomeTitlebar { border-width: 4px 4px 0px 4px; }
+QLabel#biomeTitle { color: transparent; max-height: 12px; }
+QToolButton#biomeTitleIcon { max-width: 0px; max-height: 0px; border: none; }
+QWidget#biomeBorderLeft { min-width: 7px; border-left-width: 4px; }
+QWidget#biomeBorderRight { min-width: 7px; border-right-width: 4px; }
+QWidget#biomeBorderBottom { min-height: 7px; border-width: 0px 4px 4px 4px; }
+biome_decoration--DecorationButton {
+    background: #ff0000; border: none; padding: 0px; margin: 4px 4px 3px 4px;
+    min-width: 12px; max-width: 12px; min-height: 12px; max-height: 12px;
+}
+#biomeFrame[biomeMaximized="true"] QWidget#biomeTitlebar { border: none; }
+#biomeFrame[biomeMaximized="true"] biome_decoration--DecorationBorder { min-width: 0px; min-height: 0px; border: none; }
+EOF
 # Divides evenly at every scale tested.
-printf '[Outputs]\nHEADLESS-1\\scale=%s\nHEADLESS-1\\mode=2100x1260@60\n' "$scale" > "$CONF"
+printf '[Theme]\ndir=%s\nname=flat\n[Outputs]\nHEADLESS-1\\scale=%s\nHEADLESS-1\\mode=2100x1260@60\n' \
+    "$RT/themes" "$scale" > "$CONF"
 start_biome 1
 windows=("400 300 csd" "401 301 ssd" "402 302 csd" "403 303 ssd")
 case $scale in 1|2) windows=("401 301 ssd") ;; esac

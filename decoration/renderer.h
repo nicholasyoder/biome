@@ -36,10 +36,22 @@ struct IconImage {
     std::vector<uint8_t> pixels;
 };
 
-// The frame is drawn as four buffers around the client's surface, so a
-// titlebar-only change (title, hover) re-renders just the titlebar.
-enum class Strip { Top, Left, Right, Bottom };
-constexpr int kStripCount = 4;
+// The frame is drawn as buffers around the client's surface, so a titlebar-only
+// change (title, hover) re-renders just the titlebar. The top and bottom are
+// split so that each strip has an inner end that can lose a pixel (strip_pixels()).
+enum class Strip { TopLeft, TopRight, Left, Right, BottomLeft, BottomRight };
+constexpr int kStripCount = 6;
+
+constexpr bool strip_in_titlebar(Strip strip) { return strip == Strip::TopLeft || strip == Strip::TopRight; }
+// Which end of each axis is the frame's outer edge (or, for Left/Right's height, simply the top).
+constexpr bool strip_outer_right(Strip strip) {
+    return strip == Strip::TopRight || strip == Strip::Right || strip == Strip::BottomRight;
+}
+constexpr bool strip_outer_bottom(Strip strip) { return strip == Strip::BottomLeft || strip == Strip::BottomRight; }
+
+// Buffer length of a strip: rounded up, so it covers the box wlr_scene draws at
+// any offset. The spare pixel is on the inner end, for PixelExactCrop to cut off.
+int strip_pixels(int length, double scale);
 
 // Applies a window's state to its own DecorationFrame
 // (create_decoration_frame(), decoration/theme.h) and lays it out for a client
@@ -52,7 +64,7 @@ bool update_decoration(DecorationFrame *widget, int content_width, int content_h
 
 // Renders one strip of the frame as last laid out by update_decoration(); its
 // position within the frame is DecorationFrame::stripRect(). scale is the
-// target output's.
+// target output's; the image is strip_pixels() long on each axis.
 RenderedFrame render_decoration_strip(DecorationFrame *widget, Strip strip, double scale);
 
 } // namespace biome_decoration

@@ -41,9 +41,7 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Pixel-exact decorations at fractional scales.** Client content is
-  (architecture-notes "Pixel-exact windows"), but titlebar and border strips
-  can still be resampled by a pixel.
+No open items.
 
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 

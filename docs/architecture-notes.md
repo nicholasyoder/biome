@@ -919,7 +919,7 @@ process cwd). Built-in `:/biome/decoration/icons/*.svg` are dark-coloured.
 
 `wlr_scene` rounds both edges of a box while clients round only its length, so
 at fractional scales a quarter of offsets per axis draw a buffer one pixel off
-its size, resampling (blurring) it. Two fixes, by direction:
+its size, resampling (blurring) it. For client windows, two fixes by direction:
 
 - **Buffer a pixel too big** (the only case at 1.5 and 2.5): `PixelExactCrop`
   cuts off its last row/column while the scene renders. Covers every client
@@ -932,10 +932,18 @@ its size, resampling (blurring) it. Two fixes, by direction:
   the panel; shrinking them instead showed the wallpaper through the gap.
 
 Scales that aren't multiples of 0.25 are best effort. X11 windows are drawn at
-1x and scaled anyway. Biome's own decoration strips aren't covered yet.
+1x and scaled anyway.
+
+Decoration strips need no geometry changes, since Biome picks their buffer size:
+`strip_pixels()` rounds up, and `PixelExactCrop` cuts the spare pixel when the
+box is drawn smaller. It always cuts a strip's inner end, as the outer one has
+the outline (often a single pixel) and rounded corners. The titlebar and bottom
+border have two outer ends, hence their split into left and right strips where
+the window buttons start.
 
 `integration.fractional-sharpness` checks this with a noise-filled window; a
-smooth pattern would hide most of the resampling.
+smooth pattern would hide most of the resampling. Frames are checked with a
+flat-coloured theme, where any blended colour means resampling.
 
 ## Testing & fuzzing (`tests/`, `tests/fuzz/`)
 

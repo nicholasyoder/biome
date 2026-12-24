@@ -5,6 +5,7 @@
 #include "layout.h"
 
 #include <QImage>
+#include <QPainter>
 #include <QRect>
 #include <QRegion>
 #include <QString>
@@ -17,20 +18,39 @@ namespace biome_decoration {
 
 namespace {
 
-// At fractional scales an image's last row/column can be only partly painted.
-// Where that edge meets the client or another strip, fill it from its neighbour.
-void bleed_edges(QImage &image, const QRect &source, double scale, bool right, bool bottom) {
-    constexpr double kEpsilon = 1e-3;
+constexpr double kEpsilon = 1e-3;
+
+// The inner end's spare row/column is only partly painted: fill it from its neighbour.
+void bleed_inner_edges(QImage &image, const QRect &source, double scale, bool outer_right, bool outer_bottom) {
     const int w = image.width(), h = image.height();
-    if (right && w >= 2 && w > source.width() * scale + kEpsilon) {
+    if (w >= 2 && w > source.width() * scale + kEpsilon) {
+        const int to = outer_right ? 0 : w - 1, from = outer_right ? 1 : w - 2;
         for (int y = 0; y < h; ++y) {
             auto *row = reinterpret_cast<uint32_t *>(image.scanLine(y));
-            row[w - 1] = row[w - 2];
+            row[to] = row[from];
         }
     }
-    if (bottom && h >= 2 && h > source.height() * scale + kEpsilon) {
-        std::memcpy(image.scanLine(h - 1), image.constScanLine(h - 2), static_cast<size_t>(w) * 4);
+    if (h >= 2 && h > source.height() * scale + kEpsilon) {
+        const int to = outer_bottom ? 0 : h - 1, from = outer_bottom ? 1 : h - 2;
+        std::memcpy(image.scanLine(to), image.constScanLine(from), static_cast<size_t>(w) * 4);
     }
+}
+
+// Paints source (logical, within widget) into a width x height image, offset by
+// (dx, dy) image pixels.
+QImage paint_widget(QWidget *widget, double scale, const QRect &source, int width, int height,
+        double dx = 0, double dy = 0) {
+    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    IconButton::render_scale = scale;
+    {
+        QPainter painter(&image);
+        painter.translate(dx / scale, dy / scale);
+        widget->render(&painter, QPoint(), QRegion(source));
+    }
+    IconButton::render_scale = 1.0;
+    return image;
 }
 
 } // namespace
@@ -44,12 +64,7 @@ RenderedFrame render_widget(QWidget *widget, double scale, const QRect &source) 
     }
 
     RenderedFrame frame;
-    frame.image = QImage(width, height, QImage::Format_ARGB32_Premultiplied);
-    frame.image.setDevicePixelRatio(scale);
-    frame.image.fill(Qt::transparent);
-    IconButton::render_scale = scale;
-    widget->render(&frame.image, QPoint(), QRegion(rect));
-    IconButton::render_scale = 1.0;
+    frame.image = paint_widget(widget, scale, rect, width, height);
     frame.logical_width = rect.width();
     frame.logical_height = rect.height();
     return frame;
@@ -72,17 +87,24 @@ bool update_decoration(DecorationFrame *widget, int content_width, int content_h
     return true;
 }
 
+int strip_pixels(int length, double scale) {
+    return static_cast<int>(std::ceil(length * scale - kEpsilon));
+}
+
 RenderedFrame render_decoration_strip(DecorationFrame *widget, Strip strip, double scale) {
     const QRect source = widget->stripRect(strip);
     if (source.isEmpty()) {
         return {};
     }
-    RenderedFrame frame = render_widget(widget, scale, source);
-    if (!frame.image.isNull()) {
-        // Outer edges keep their antialiasing; inner ones meet the client or another strip.
-        bleed_edges(frame.image, source, scale, strip == Strip::Left,
-            strip == Strip::Top || strip == Strip::Left || strip == Strip::Right);
-    }
+    const bool right = strip_outer_right(strip), bottom = strip_outer_bottom(strip);
+    const int width = strip_pixels(source.width(), scale), height = strip_pixels(source.height(), scale);
+    RenderedFrame frame;
+    // Outer edges land on whole pixels; the leftover fraction goes to the inner end.
+    frame.image = paint_widget(widget, scale, source, width, height,
+        right ? width - source.width() * scale : 0, bottom ? height - source.height() * scale : 0);
+    bleed_inner_edges(frame.image, source, scale, right, bottom);
+    frame.logical_width = source.width();
+    frame.logical_height = source.height();
     return frame;
 }
 

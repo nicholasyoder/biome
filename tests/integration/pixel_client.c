@@ -5,7 +5,8 @@
 // any resampling changes. For each line "check <label>" on stdin it captures
 // the first output and prints "<label> exact WxH end X,Y" (buffer size, and where
 // its visible pixels end) if they arrived unscaled, else "<label> inexact WxH"
-// after a few tries. The last row and column may be cut off. Also logs
+// after a few tries. The last row and column may be cut off. With ssd it adds
+// "<label> frame exact" or "<label> frame <problem>" (see frame_problem). Also logs
 // "toplevel-size WxH" (logical) per configure.
 #define _GNU_SOURCE
 #include <poll.h>
@@ -149,7 +150,7 @@ static const struct ext_image_copy_capture_frame_v1_listener frame_listener = {
     frame_transform, frame_damage, frame_time, frame_ready, frame_failed,
 };
 
-static int end_x, end_y;
+static int start_x, start_y, end_x, end_y;
 
 static int window_at(const uint32_t *screen, int left, int top) {
     int last_row = 1, last_column = 1;
@@ -165,9 +166,82 @@ static int window_at(const uint32_t *screen, int left, int top) {
             if (y < buffer_height - 1) last_column = 0;
         }
     }
+    start_x = left;
+    start_y = top;
     end_x = left + buffer_width - !last_column;
     end_y = top + buffer_height - !last_row;
     return 1;
+}
+
+// ---- frame ----
+// The scenario's theme draws the frame in these flat colours only, so a blend
+// means resampling.
+enum { FRAME_FILL = 0x00ff00, FRAME_OUTLINE = 0x0000ff, FRAME_BUTTON = 0xff0000 };
+#define OUTLINE_WIDTH 4 // logical
+
+static int check_frame;
+static char frame_result[128];
+
+// Qt's rasterizer can be a level off; a resampled edge is off by far more.
+static int is(uint32_t colour, uint32_t expected) {
+    for (int shift = 0; shift < 24; shift += 8) {
+        if (abs((int)(colour >> shift & 0xff) - (int)(expected >> shift & 0xff)) > 2) return 0;
+    }
+    return 1;
+}
+
+static int in_frame(uint32_t colour) {
+    return is(colour, FRAME_FILL) || is(colour, FRAME_OUTLINE) || is(colour, FRAME_BUTTON);
+}
+
+// Everything around the window must be a frame colour, with an unbroken outline
+// of full width and nothing blended just outside it (where the screen edge doesn't cut it off).
+static void frame_problem(const uint32_t *screen) {
+#define AT(x, y) (screen[(size_t)(y) * capture.width + (x)] & 0xffffff)
+    const int mid_x = (start_x + end_x) / 2, mid_y = (start_y + end_y) / 2;
+    int left = start_x, right = end_x, top = start_y, bottom = end_y;
+    while (left > 0 && in_frame(AT(left - 1, mid_y))) left--;
+    while (right < capture.width && in_frame(AT(right, mid_y))) right++;
+    while (top > 0 && in_frame(AT(mid_x, top - 1))) top--;
+    while (bottom < capture.height && in_frame(AT(mid_x, bottom))) bottom++;
+    const int whole = left > 0 && top > 0 && right < capture.width && bottom < capture.height;
+    if (whole) {
+        const int width = (int)(OUTLINE_WIDTH * scale120 / 120);
+        int l = 0, r = 0, t = 0, b = 0;
+        while (left + l < start_x && is(AT(left + l, mid_y), FRAME_OUTLINE)) l++;
+        while (right - r > end_x && is(AT(right - 1 - r, mid_y), FRAME_OUTLINE)) r++;
+        while (top + t < start_y && is(AT(mid_x, top + t), FRAME_OUTLINE)) t++;
+        while (bottom - b > end_y && is(AT(mid_x, bottom - 1 - b), FRAME_OUTLINE)) b++;
+        if (l != width || r != width || t != width || b != width) {
+            snprintf(frame_result, sizeof frame_result, "outline %d,%d,%d,%d wide, not %d", l, t, r, b, width);
+            return;
+        }
+    }
+    int buttons = 0;
+    for (int y = top - whole; y < bottom + whole; y++) {
+        for (int x = left - whole; x < right + whole; x++) {
+            if (x >= start_x && x < end_x && y >= start_y && y < end_y) continue;
+            const uint32_t colour = AT(x, y);
+            const int outside = x < left || y < top || x >= right || y >= bottom;
+            const int edge = x == left || y == top || x == right - 1 || y == bottom - 1;
+            const char *problem = NULL;
+            if (outside) {
+                if (colour != 0) problem = "spills";
+            } else if (!in_frame(colour)) {
+                problem = "blended";
+            } else if (whole && edge && !is(colour, FRAME_OUTLINE)) {
+                problem = "outline broken";
+            }
+            if (problem != NULL) {
+                snprintf(frame_result, sizeof frame_result, "%s at %d,%d (%06x) in %d,%d-%d,%d", problem, x, y,
+                         colour, left, top, right, bottom);
+                return;
+            }
+            buttons += is(colour, FRAME_BUTTON);
+        }
+    }
+#undef AT
+    snprintf(frame_result, sizeof frame_result, "%s", buttons > 0 ? "exact" : "missing");
 }
 
 static int screen_has_window(void) {
@@ -196,6 +270,7 @@ static int screen_has_window(void) {
             found = window_at(screen, x, y);
         }
     }
+    if (found && check_frame) frame_problem(screen);
     munmap(screen, (size_t)capture.width * capture.height * 4);
     ext_image_copy_capture_frame_v1_destroy(frame);
     ext_image_copy_capture_session_v1_destroy(session);
@@ -207,7 +282,9 @@ static int screen_has_window(void) {
 static void check(const char *label) {
     int exact = 0;
     // The last commit may not have been composited yet.
-    for (int i = 0; i < 10 && !(exact = screen_has_window()); i++) {
+    for (int i = 0; i < 10; i++) {
+        exact = screen_has_window();
+        if (exact && (!check_frame || !strcmp(frame_result, "exact"))) break;
         usleep(50000);
         wl_display_roundtrip(display);
     }
@@ -216,6 +293,8 @@ static void check(const char *label) {
     } else {
         printf("%s inexact %dx%d\n", label, buffer_width, buffer_height);
     }
+    if (check_frame) printf("%s frame %s\n", label, frame_result[0] ? frame_result : "not found");
+    frame_result[0] = '\0';
 }
 
 // ---- window ----
@@ -280,6 +359,7 @@ int main(int argc, char **argv) {
     if (argc < 3) fail("usage: pixel_client <width> <height> [ssd]");
     floating_width = atoi(argv[1]);
     floating_height = atoi(argv[2]);
+    check_frame = argc > 3 && !strcmp(argv[3], "ssd");
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     display = wl_display_connect(NULL);
@@ -302,8 +382,8 @@ int main(int argc, char **argv) {
     xdg_toplevel_set_title(toplevel, "pixels");
     zxdg_toplevel_decoration_v1_set_mode(
         zxdg_decoration_manager_v1_get_toplevel_decoration(decoration_manager, toplevel),
-        argc > 3 && !strcmp(argv[3], "ssd") ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-                                            : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        check_frame ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                    : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     wl_surface_commit(surface);
     for (int i = 0; i < 3; i++) wl_display_roundtrip(display);
     printf("ready\n");

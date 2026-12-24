@@ -7,7 +7,7 @@ Changelog
   - Add drawing tablet and pen support (`tablet-v2`): pressure, tilt, erasers and tablet buttons in apps that support them, and a regular pointer everywhere else
   - Add input method support (`text-input-v3`, `input-method-v2`) for typing Chinese, Japanese, Korean and more with IBus or Fcitx, and for on-screen keyboards
   - Pick a slightly smaller default scale on laptop screens
-  - Fix windows being slightly blurry at fractional scales, depending on their position and size
+  - Fix windows and their titlebars and borders being slightly blurry at fractional scales, depending on their position and size
 
 * Release 0.7.0 - 2026-12-11
   - Automatically pick a 25%-step default HiDPI scale in `[1.0, 3.0]` from EDID DPI when an unconfigured monitor connects, with sanity guards so TVs and malformed EDIDs stay at `1.0`
