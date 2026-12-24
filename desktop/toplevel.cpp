@@ -795,8 +795,7 @@ static void snap_preview_show(BiomeServer *server, SnapZone zone, double lx, dou
         server->snap.preview = wlr_scene_buffer_create(server->layers.above, nullptr);
     }
     // Shares the Alt-Tab highlight's widget and theme rule.
-    if (osd_node_show(server->snap.preview,
-            biome_decoration::render_switcher_highlight(box.width, box.height, output->scale), box.x, box.y)) {
+    if (osd_outline_show(server, server->snap.preview, output, box)) {
         server->snap.preview_zone = zone;
     }
 }

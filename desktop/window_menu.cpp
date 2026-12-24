@@ -243,6 +243,7 @@ void open_submenu(BiomeWindowMenu &g, int parent_id) {
         x = ox;
         y = oy;
     }
+    osd_align(g.server, output, measured.frame, &x, &y);
     sub.x = x;
     sub.y = y;
     sub.open = true;
@@ -419,6 +420,7 @@ static void open_menu(BiomeToplevel *toplevel, int x, int y, int anchor_height, 
         main.x = x - main.margin;
         main.y = y - main.margin;
     }
+    osd_align(server, output, measured.frame, &main.x, &main.y);
     main.open = true;
     render_panel(g, 0);
     if (!main.open) {

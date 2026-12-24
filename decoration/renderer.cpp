@@ -9,6 +9,7 @@
 #include <QRect>
 #include <QRegion>
 #include <QString>
+#include <QTransform>
 #include <QWidget>
 
 #include <cmath>
@@ -36,17 +37,15 @@ void bleed_inner_edges(QImage &image, const QRect &source, double scale, bool ou
     }
 }
 
-// Paints source (logical, within widget) into a width x height image, offset by
-// (dx, dy) image pixels.
-QImage paint_widget(QWidget *widget, double scale, const QRect &source, int width, int height,
-        double dx = 0, double dy = 0) {
-    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+// Paints source (logical, within widget) into an image of the given size.
+QImage paint_widget(QWidget *widget, double scale, const QRect &source, QSize pixels, const QTransform &transform) {
+    QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
     image.setDevicePixelRatio(scale);
     image.fill(Qt::transparent);
     IconButton::render_scale = scale;
     {
         QPainter painter(&image);
-        painter.translate(dx / scale, dy / scale);
+        painter.setTransform(transform);
         widget->render(&painter, QPoint(), QRegion(source));
     }
     IconButton::render_scale = 1.0;
@@ -55,16 +54,23 @@ QImage paint_widget(QWidget *widget, double scale, const QRect &source, int widt
 
 } // namespace
 
-RenderedFrame render_widget(QWidget *widget, double scale, const QRect &source) {
-    const QRect rect = source.isNull() ? widget->rect() : source;
-    int width = static_cast<int>(std::lround(rect.width() * scale));
-    int height = static_cast<int>(std::lround(rect.height() * scale));
-    if (width <= 0 || height <= 0) {
+RenderedFrame render_widget(QWidget *widget, double scale, QSize pixels) {
+    const QRect rect = widget->rect();
+    const QSizeF scaled = QSizeF(rect.size()) * scale;
+    const bool stretch = !pixels.isEmpty();
+    if (!stretch) {
+        pixels = scaled.toSize(); // rounds
+    }
+    if (pixels.isEmpty()) {
         return {};
     }
 
     RenderedFrame frame;
-    frame.image = paint_widget(widget, scale, rect, width, height);
+    QTransform transform;
+    if (stretch) {
+        transform.scale(pixels.width() / scaled.width(), pixels.height() / scaled.height());
+    }
+    frame.image = paint_widget(widget, scale, rect, pixels, transform);
     frame.logical_width = rect.width();
     frame.logical_height = rect.height();
     return frame;
@@ -100,8 +106,9 @@ RenderedFrame render_decoration_strip(DecorationFrame *widget, Strip strip, doub
     const int width = strip_pixels(source.width(), scale), height = strip_pixels(source.height(), scale);
     RenderedFrame frame;
     // Outer edges land on whole pixels; the leftover fraction goes to the inner end.
-    frame.image = paint_widget(widget, scale, source, width, height,
-        right ? width - source.width() * scale : 0, bottom ? height - source.height() * scale : 0);
+    const QTransform shift = QTransform::fromTranslate(
+        right ? width / scale - source.width() : 0, bottom ? height / scale - source.height() : 0);
+    frame.image = paint_widget(widget, scale, source, {width, height}, shift);
     bleed_inner_edges(frame.image, source, scale, right, bottom);
     frame.logical_width = source.width();
     frame.logical_height = source.height();

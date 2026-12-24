@@ -941,9 +941,14 @@ the outline (often a single pixel) and rounded corners. The titlebar and bottom
 border have two outer ends, hence their split into left and right strips where
 the window buttons start.
 
+Overlays stay put, so they need no cropping. `osd_align()` moves menus, the
+switcher panel and touch prompts by up to a pixel to where nothing is resampled.
+The switcher highlight and snap preview have to match a box, so
+`osd_outline_show()` draws them at the exact size they get on screen instead.
+
 `integration.fractional-sharpness` checks this with a noise-filled window; a
-smooth pattern would hide most of the resampling. Frames are checked with a
-flat-coloured theme, where any blended colour means resampling.
+smooth pattern would hide most of the resampling. Frames, the switcher and
+the window menu are checked with a flat-coloured theme, where any blended colour means resampling.
 
 ## Testing & fuzzing (`tests/`, `tests/fuzz/`)
 

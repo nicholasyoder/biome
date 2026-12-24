@@ -20,7 +20,7 @@
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
-//   vchord <ctrl-alt-2|ctrl-alt-f1|ctrl-alt-k|alt-tab|alt-tab-quick|alt-tab-esc|logo-tap|
+//   vchord <ctrl-alt-2|ctrl-alt-f1|ctrl-alt-k|alt-tab|alt-tab-quick|alt-tab-esc|alt-tab-hold|logo-tap|
 //          logo-up|logo-down|logo-left|logo-right|alt-f4|alt-space>  send
 //        a chord via virtual-keyboard-unstable-v1
 //   super-drag <left|right>  move the pointer 100,50 with Super and that button held
@@ -1477,9 +1477,14 @@ static int run_vchord(const char *chord) {
     uint32_t keycode = 0;
     uint32_t mods = 12; // WLR_MODIFIER_CTRL (4) | WLR_MODIFIER_ALT (8)
     uint32_t then = 0;  // second key pressed while still holding mods
+    int hold = 0;       // keep mods down until stdin closes
     int release_mods_first = 0; // Alt up while the key is still down (quick Alt+Tab)
     int bare_mod_tap = 0;       // lone modifier press + release (e.g. Super_L)
-    if (!strcmp(chord, "alt-tab-esc")) {
+    if (!strcmp(chord, "alt-tab-hold")) {
+        keycode = 15; // KEY_TAB
+        mods = 8;
+        hold = 1;
+    } else if (!strcmp(chord, "alt-tab-esc")) {
         keycode = 15; // KEY_TAB
         then = 1;     // KEY_ESC
         mods = 8;
@@ -1541,6 +1546,12 @@ static int run_vchord(const char *chord) {
         if (then) {
             zwp_virtual_keyboard_v1_key(vk, 4, then, WL_KEYBOARD_KEY_STATE_PRESSED);
             zwp_virtual_keyboard_v1_key(vk, 5, then, WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
+        if (hold) {
+            char c;
+            wl_display_roundtrip(display);
+            while (read(STDIN_FILENO, &c, 1) > 0) {
+            }
         }
         if (!release_mods_first) {
             zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);

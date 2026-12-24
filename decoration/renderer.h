@@ -6,6 +6,7 @@
 
 #include <QImage>
 #include <QRect>
+#include <QSize>
 
 #include <cstdint>
 #include <vector>
@@ -24,9 +25,10 @@ struct RenderedFrame {
     int logical_height = 0;
 };
 
-// Renders source (logical, whole widget if null) into a buffer of scale times
-// as many pixels. Shared by every decoration/ renderer.
-RenderedFrame render_widget(QWidget *widget, double scale, const QRect &source = {});
+// Renders widget into a buffer of scale times as many pixels, or of exactly
+// `pixels`, stretching the drawing (not its pixels) to fit; meant for plain
+// shapes, as icons would blur. Shared by every decoration/ renderer.
+RenderedFrame render_widget(QWidget *widget, double scale, QSize pixels = {});
 
 // A resolved window icon - square ARGB32-premultiplied pixel data at
 // whatever fixed size desktop/app_icon.h rasterizes to. size == 0 (pixels

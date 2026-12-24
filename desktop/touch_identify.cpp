@@ -22,15 +22,17 @@ void touch_identify_show(BiomeServer *server, const std::vector<wlr_output *> &o
 
         const double scale = outputs[i]->scale;
         biome_decoration::RenderedFrame prompt = biome_decoration::render_touch_prompt(device_name, scale);
-        const int px = (box.width - prompt.logical_width) / 2, py = (box.height - prompt.logical_height) / 2;
-        osd_node_show(wlr_scene_buffer_create(tree, nullptr), std::move(prompt), px, py);
+        int px = box.x + (box.width - prompt.logical_width) / 2, py = box.y + (box.height - prompt.logical_height) / 2;
+        osd_align(server, outputs[i], prompt, &px, &py);
+        osd_node_show(wlr_scene_buffer_create(tree, nullptr), std::move(prompt), px - box.x, py - box.y);
 
         double sx, sy;
         touch_identify_slot(i, &sx, &sy);
         biome_decoration::RenderedFrame target = biome_decoration::render_touch_target(scale);
-        const int tx = static_cast<int>(sx * box.width) - target.logical_width / 2;
-        const int ty = static_cast<int>(sy * box.height) - target.logical_height / 2;
-        osd_node_show(wlr_scene_buffer_create(tree, nullptr), std::move(target), tx, ty);
+        int tx = box.x + static_cast<int>(sx * box.width) - target.logical_width / 2;
+        int ty = box.y + static_cast<int>(sy * box.height) - target.logical_height / 2;
+        osd_align(server, outputs[i], target, &tx, &ty);
+        osd_node_show(wlr_scene_buffer_create(tree, nullptr), std::move(target), tx - box.x, ty - box.y);
 
         server->touch.identify_trees.push_back(tree);
     }

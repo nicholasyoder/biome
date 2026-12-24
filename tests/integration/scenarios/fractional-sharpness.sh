@@ -2,7 +2,7 @@
 
 # Client buffers must reach the screen pixel for pixel at every scale, wherever
 # the window ends up, and a maximized one must leave no gap at the screen edges.
-# So must Biome's own frame, outline included.
+# So must Biome's own frame, outline included, and its switcher and window menu.
 # The sizes cover each rounding case at quarter scales; tiled windows don't
 # depend on them, only on the decoration.
 if [ -z "${SHARPNESS_SCALE:-}" ]; then
@@ -41,6 +41,12 @@ check() {
     esac
 }
 
+overlay() {
+    echo "$1" >&3
+    wait_for "$LOG" "^$1 overlay" 10 || fail "scale $scale: no result for the $1"
+    grep -q "^$1 overlay exact" "$LOG" || { echo "scale $scale $window: $(grep "^$1 overlay" "$LOG")"; bad=1; }
+}
+
 bad=0
 # Flat colours, known to pixel_client. Lengths that are multiples of 4 are whole
 # pixels at quarter scales, so Qt blends nothing itself; the strips' own sizes are not.
@@ -58,6 +64,18 @@ biome_decoration--DecorationButton {
     background: #ff0000; border: none; padding: 0px; margin: 4px 4px 3px 4px;
     min-width: 12px; max-width: 12px; min-height: 12px; max-height: 12px;
 }
+#biomeSwitcherRoot, #biomeSwitcherHighlightRoot, #biomeMenuRoot { background: transparent; }
+QFrame#biomeSwitcherPanel { background: #ff00ff; border: none; padding: 100px 5px 5px 200px; }
+QToolButton#biomeSwitcherIcon {
+    background: #ffff00; border: none; padding: 0px; margin: 0px; qproperty-iconSize: 0px 0px;
+    min-width: 12px; max-width: 12px; min-height: 12px; max-height: 12px;
+}
+QLabel#biomeSwitcherTitleLabel { color: transparent; }
+QFrame#biomeSwitcherHighlight { border: 4px solid #ffff00; }
+QMenu { background: #ff00ff; border: none; padding: 0px; margin: 0px; }
+QMenu::item { color: #ff00ff; background: #ff00ff; height: 22px; width: 201px; padding: 0px; margin: 0px; border: none; }
+QMenu::separator { background: #ffff00; height: 4px; margin: 0px; }
+QMenu::right-arrow, QMenu::indicator { image: none; width: 0px; height: 0px; }
 #biomeFrame[biomeMaximized="true"] QWidget#biomeTitlebar { border: none; }
 #biomeFrame[biomeMaximized="true"] biome_decoration--DecorationBorder { min-width: 0px; min-height: 0px; border: none; }
 EOF
@@ -81,10 +99,22 @@ for window in "${windows[@]}"; do
     check moved
     chord logo-left;  check snapped-left
     chord logo-down;  check restored
+    mkfifo "$RT/hold"
+    "$CLIENT" vchord alt-tab-hold < "$RT/hold" > /dev/null &
+    hold_pid=$!
+    exec 4> "$RT/hold"
+    rm "$RT/hold"
+    overlay switcher
+    exec 4>&-
+    wait "$hold_pid" || fail "alt-tab-hold failed"
     chord logo-right; check snapped-right
     chord logo-up;    check maximized
     grep -q "^maximized exact .* end 2100,1260$" "$LOG" ||
         { echo "scale $scale $window: gap: $(grep '^maximized ' "$LOG")"; bad=1; }
+    # Floating again, so that the menu's position varies. It closes with the window.
+    chord logo-down
+    "$CLIENT" vchord alt-space > /dev/null || fail "vchord alt-space failed"
+    overlay menu
     exec 3>&-
     wait "$pid"
 done
