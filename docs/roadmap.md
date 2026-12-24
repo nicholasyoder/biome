@@ -41,9 +41,6 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Small test additions.** A `wlr-foreign-toplevel-management` scenario (what
-  Forest's windowlist drives), and a bus config for the integration tests that
-  can't activate the host's D-Bus services.
 - **Pixel-exact decorations at fractional scales.** Client content is
   (architecture-notes "Pixel-exact windows"), but titlebar and border strips
   can still be resampled by a pixel.

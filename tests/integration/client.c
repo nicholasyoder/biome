@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Test client for run.sh. Prints progress lines to stdout for the driver.
-//   win <title> [remap|ssd|inhibit]  map an xdg toplevel (unmap/remap, SSD, or
-//                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor)
+//   win <title> [remap|ssd|inhibit|dialog]  map an xdg toplevel (unmap/remap, SSD,
+//                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor; or
+//                         add a child window "<title>-dialog")
 //   tablet-win <title> [move]  win that binds tablet-v2 and logs its events; "move"
 //                         requests an interactive move on tip down
 //   text-win <title> [cursor-y]  win with an enabled text-input-v3; logs its events
@@ -14,6 +15,8 @@
 //   layer <top|overlay> <exclusive|none>  layer surface on every output; logs enter/key
 //   capture               drive ext-image-copy-capture on first foreign toplevel via stdin
 //   power on|off          set every output's DPMS mode, then exit
+//   taskbar               log wlr-foreign-toplevel-management windows; stdin takes
+//                         "<activate|close|[un]maximize|[un]minimize|[un]fullscreen> <title>"
 //   workspaces <id|->     list ext-workspace handles, optionally activate <id>, report result
 //   presentation          check wp_presentation clock_id, discarded and presented feedback
 //   vkey <code|30> [hold] send a key via virtual-keyboard-unstable-v1
@@ -65,6 +68,7 @@
 #include "tablet-v2-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
@@ -130,12 +134,14 @@ static const char *mode;
 static int started;
 static struct wl_surface *window_surface;
 static uint32_t tablet_manager_name;
+static uint32_t taskbar_manager_name;
 static struct zwp_text_input_manager_v3 *text_input_manager;
 static struct zwp_input_method_manager_v2 *input_method_manager;
 static struct xdg_toplevel *window_toplevel;
 
 struct output {
     uint32_t global;
+    int removed;
     struct wl_output *wl;
     char name[32];
     struct wl_surface *surface;
@@ -511,6 +517,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         compositor = wl_registry_bind(r, name, &wl_compositor_interface, v < 6 ? v : 6);
     } else if (!strcmp(iface, zwp_tablet_manager_v2_interface.name)) {
         tablet_manager_name = name;
+    } else if (!strcmp(iface, zwlr_foreign_toplevel_manager_v1_interface.name)) {
+        taskbar_manager_name = name;
     } else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) {
         text_input_manager = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
     } else if (!strcmp(iface, zwp_input_method_manager_v2_interface.name)) {
@@ -590,6 +598,7 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
     (void)d; (void)r;
     for (int i = 0; i < MAX_OUTPUTS; i++) {
         if (outputs[i].wl && outputs[i].global == name) {
+            outputs[i].removed = 1;
             say("output-removed %s", outputs[i].name);
             if (active_vptr && active_vptr_output[0] && !strcmp(outputs[i].name, active_vptr_output)) {
                 zwlr_virtual_pointer_v1_motion_absolute(active_vptr, 10, 500, 500, 1000, 1000);
@@ -678,6 +687,7 @@ static void run_window(const char *title, int remap, int ssd, int inhibit) {
     window_toplevel = t;
     xdg_toplevel_add_listener(t, &toplevel_listener, NULL);
     xdg_toplevel_set_title(t, title);
+    xdg_toplevel_set_app_id(t, "biome-test");
     if (ssd) {
         struct zxdg_toplevel_decoration_v1 *deco = zxdg_decoration_manager_v1_get_toplevel_decoration(decoration_manager, t);
         zxdg_toplevel_decoration_v1_add_listener(deco, &deco_listener, NULL);
@@ -2369,6 +2379,145 @@ static int run_fs_win(const char *title) {
     return 0;
 }
 
+// Taskbar: one line per handle `done`, with everything the handle has sent.
+struct task {
+    struct zwlr_foreign_toplevel_handle_v1 *handle;
+    char title[64], app_id[64];
+    int maximized, minimized, activated, fullscreen;
+    int on_output[MAX_OUTPUTS];
+    struct zwlr_foreign_toplevel_handle_v1 *parent;
+};
+static struct task tasks[16];
+
+static struct task *task_for(struct zwlr_foreign_toplevel_handle_v1 *h) {
+    for (int i = 0; i < 16; i++) {
+        if (tasks[i].handle == h) return &tasks[i];
+    }
+    fprintf(stderr, "unknown or too many toplevel handles\n");
+    exit(1);
+}
+static void task_title(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *title) {
+    (void)d;
+    snprintf(task_for(h)->title, sizeof tasks->title, "%s", title);
+}
+static void task_app_id(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *app_id) {
+    (void)d;
+    snprintf(task_for(h)->app_id, sizeof tasks->app_id, "%s", app_id);
+}
+static void task_set_output(struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o, int on) {
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs[i].wl == o) task_for(h)->on_output[i] = on;
+    }
+}
+static void task_enter(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o) {
+    (void)d;
+    task_set_output(h, o, 1);
+}
+static void task_leave(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o) {
+    (void)d;
+    task_set_output(h, o, 0);
+}
+static void task_state(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_array *states) {
+    (void)d;
+    struct task *t = task_for(h);
+    t->maximized = t->minimized = t->activated = t->fullscreen = 0;
+    uint32_t *s;
+    wl_array_for_each(s, states) {
+        if (*s == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED) t->maximized = 1;
+        if (*s == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED) t->minimized = 1;
+        if (*s == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED) t->activated = 1;
+        if (*s == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN) t->fullscreen = 1;
+    }
+}
+static void task_parent(void *d, struct zwlr_foreign_toplevel_handle_v1 *h,
+                        struct zwlr_foreign_toplevel_handle_v1 *parent) {
+    (void)d;
+    task_for(h)->parent = parent;
+}
+static void task_done(void *d, struct zwlr_foreign_toplevel_handle_v1 *h) {
+    (void)d;
+    struct task *t = task_for(h);
+    char outs[256] = "";
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (!t->on_output[i] || outputs[i].removed) continue; // no leave for a removed output
+        size_t len = strlen(outs);
+        snprintf(outs + len, sizeof outs - len, "%s%s", len ? "," : "", outputs[i].name);
+    }
+    say("task %s app=%s state=%s%s%s%s outputs=%s parent=%s", t->title, t->app_id, t->activated ? "A" : "",
+        t->maximized ? "M" : "", t->minimized ? "m" : "", t->fullscreen ? "F" : "", outs,
+        t->parent ? task_for(t->parent)->title : "-");
+}
+static void task_closed(void *d, struct zwlr_foreign_toplevel_handle_v1 *h) {
+    (void)d;
+    struct task *t = task_for(h);
+    say("task-closed %s", t->title);
+    zwlr_foreign_toplevel_handle_v1_destroy(h);
+    memset(t, 0, sizeof *t);
+}
+static const struct zwlr_foreign_toplevel_handle_v1_listener task_listener = {
+    task_title, task_app_id, task_enter, task_leave, task_state, task_done, task_closed, task_parent,
+};
+static void taskbar_toplevel(void *d, struct zwlr_foreign_toplevel_manager_v1 *m,
+                             struct zwlr_foreign_toplevel_handle_v1 *h) {
+    (void)d; (void)m;
+    task_for(NULL)->handle = h;
+    zwlr_foreign_toplevel_handle_v1_add_listener(h, &task_listener, NULL);
+}
+static void taskbar_finished(void *d, struct zwlr_foreign_toplevel_manager_v1 *m) { (void)d; (void)m; }
+static const struct zwlr_foreign_toplevel_manager_v1_listener taskbar_listener = {taskbar_toplevel, taskbar_finished};
+
+static int taskbar_command(const char *cmd, const char *title) {
+    struct zwlr_foreign_toplevel_handle_v1 *h = NULL;
+    for (int i = 0; i < 16; i++) {
+        if (tasks[i].handle && !strcmp(tasks[i].title, title)) h = tasks[i].handle;
+    }
+    if (!h) return 0;
+    if (!strcmp(cmd, "activate")) zwlr_foreign_toplevel_handle_v1_activate(h, seat);
+    else if (!strcmp(cmd, "close")) zwlr_foreign_toplevel_handle_v1_close(h);
+    else if (!strcmp(cmd, "maximize")) zwlr_foreign_toplevel_handle_v1_set_maximized(h);
+    else if (!strcmp(cmd, "unmaximize")) zwlr_foreign_toplevel_handle_v1_unset_maximized(h);
+    else if (!strcmp(cmd, "minimize")) zwlr_foreign_toplevel_handle_v1_set_minimized(h);
+    else if (!strcmp(cmd, "unminimize")) zwlr_foreign_toplevel_handle_v1_unset_minimized(h);
+    else if (!strcmp(cmd, "fullscreen")) zwlr_foreign_toplevel_handle_v1_set_fullscreen(h, NULL);
+    else if (!strcmp(cmd, "unfullscreen")) zwlr_foreign_toplevel_handle_v1_unset_fullscreen(h);
+    else return 0;
+    return 1;
+}
+
+static int run_taskbar(struct wl_registry *registry) {
+    struct zwlr_foreign_toplevel_manager_v1 *manager =
+        wl_registry_bind(registry, taskbar_manager_name, &zwlr_foreign_toplevel_manager_v1_interface, 3);
+    zwlr_foreign_toplevel_manager_v1_add_listener(manager, &taskbar_listener, NULL);
+    wl_display_roundtrip(display);
+    say("ready");
+
+    char line[256];
+    size_t used = 0;
+    for (;;) {
+        if (wl_display_dispatch_pending(display) < 0) return 1;
+        wl_display_flush(display);
+        struct pollfd pfds[2] = {
+            {.fd = wl_display_get_fd(display), .events = POLLIN},
+            {.fd = STDIN_FILENO, .events = POLLIN},
+        };
+        if (poll(pfds, 2, -1) < 0) return 1;
+        if (pfds[0].revents && wl_display_dispatch(display) < 0) return 1;
+        if (!pfds[1].revents) continue;
+        char ch;
+        if (read(STDIN_FILENO, &ch, 1) <= 0) return 0;
+        if (ch != '\n' && used + 1 < sizeof line) {
+            line[used++] = ch;
+            continue;
+        }
+        line[used] = '\0';
+        used = 0;
+        char cmd[32], title[64];
+        if (sscanf(line, "%31s %63s", cmd, title) != 2 || !taskbar_command(cmd, title)) {
+            say("bad-command %s", line);
+        }
+    }
+}
+
 static void on_sigusr1(int sig) {
     (void)sig;
     unlock_requested = 1;
@@ -2429,6 +2578,9 @@ int main(int argc, char **argv) {
 
     if (!strcmp(mode, "workspaces")) {
         return run_workspaces(argc > 2 ? argv[2] : "0");
+    }
+    if (!strcmp(mode, "taskbar")) {
+        return run_taskbar(registry);
     }
     if (!strcmp(mode, "presentation")) {
         return run_presentation();
@@ -2510,6 +2662,13 @@ int main(int argc, char **argv) {
     } else if (!strcmp(mode, "win")) {
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
                    argc > 3 && !strcmp(argv[3], "ssd"), argc > 3 && !strcmp(argv[3], "inhibit"));
+        if (argc > 3 && !strcmp(argv[3], "dialog")) {
+            struct xdg_toplevel *parent = window_toplevel;
+            char title[64];
+            snprintf(title, sizeof title, "%s-dialog", argv[2]);
+            run_window(title, 0, 0, 0);
+            xdg_toplevel_set_parent(window_toplevel, parent);
+        }
     } else if (!strcmp(mode, "lock")) {
         drag_on_click = argc > 2 && !strcmp(argv[2], "drag-on-click");
         struct sigaction sa = {0};
