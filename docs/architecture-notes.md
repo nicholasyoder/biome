@@ -1074,8 +1074,8 @@ locker.
   preferred mode). Startup never writes `Biome.conf`; any subsequent
   `wlr-output-management-v1` apply persists the applied scale, overriding auto-scaling
   on later connects and restarts.
-- **DPI formula & bounds:** targets `96.0` DPI for external outputs and `105.6` DPI
-  (`96 × 1.1`) for internal panels (`eDP*`, `LVDS*`, `DSI*`), snaps to 25% steps in
+- **DPI formula & bounds:** targets `96.0` DPI for external outputs and `125.0` DPI
+  (closer viewing distance) for internal panels (`eDP*`, `LVDS*`, `DSI*`), snaps to 25% steps in
   `[1.0, 3.0]`, keeps raw scales `< 1.20` at `1.0` (so standard ~109 DPI 27" 1440p and
   34" ultrawide monitors stay unscaled), and caps the step so the logical short axis
   never drops below 720 px.

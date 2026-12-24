@@ -9,7 +9,7 @@ namespace {
 
 constexpr double kMmPerInch = 25.4;
 constexpr double kExternalTargetDpi = 96.0;
-constexpr double kInternalTargetDpi = 105.6; // 96 * 1.1 for closer viewing distance
+constexpr double kInternalTargetDpi = 125.0; // laptops are viewed closer, so smaller UI is fine
 constexpr double kScaleDeadzone = 1.20;      // keep ~109 DPI 27" 1440p monitors at 1.0
 constexpr double kMinScale = 1.0;
 constexpr double kMaxScale = 3.0;

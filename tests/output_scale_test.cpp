@@ -56,21 +56,22 @@ int main() {
     expect_eq(default_output_scale("DP-1", 6016, 3384, 701, 394), 2.25, "32in 6K desktop");
     expect_eq(default_output_scale("DP-1", 5120, 2160, 929, 392), 1.5, "40in 5K2K ultrawide");
 
-    // Internal laptop/handheld panels (105.6 DPI target).
-    expect_eq(default_output_scale("eDP-1", 1920, 1080, 344, 194), 1.25, "15.6in 1080p laptop");
-    expect_eq(default_output_scale("eDP-1", 1920, 1080, 309, 174), 1.5, "14in 1080p laptop");
-    expect_eq(default_output_scale("eDP-1", 1920, 1200, 302, 189), 1.5, "14in 1920x1200 laptop");
-    expect_eq(default_output_scale("eDP-1", 2256, 1504, 285, 190), 2.0, "13.5in Framework 13");
-    expect_eq(default_output_scale("eDP-1", 2880, 1920, 285, 190), 2.5, "13.5in Framework 13 2.8K");
-    expect_eq(default_output_scale("eDP-1", 2880, 1800, 302, 189), 2.25, "14in 2880x1800 OLED laptop");
-    expect_eq(default_output_scale("eDP-1", 3024, 1964, 302, 196), 2.5, "14.2in 3024x1964 laptop");
-    expect_eq(default_output_scale("eDP-1", 2560, 1600, 345, 215), 1.75, "16in 2560x1600 laptop");
-    expect_eq(default_output_scale("eDP-1", 3840, 2400, 345, 215), 2.75, "16in 4K laptop");
-    expect_eq(default_output_scale("eDP-1", 3840, 2400, 288, 180), 3.0, "13.4in 4K laptop clamps to 3.0");
+    // Internal laptop/handheld panels (125 DPI target).
+    expect_eq(default_output_scale("eDP-1", 1920, 1080, 344, 194), 1.0, "15.6in 1080p laptop");
+    expect_eq(default_output_scale("eDP-1", 1920, 1080, 309, 174), 1.25, "14in 1080p laptop");
+    expect_eq(default_output_scale("eDP-1", 1920, 1200, 302, 189), 1.25, "14in 1920x1200 laptop");
+    expect_eq(default_output_scale("eDP-1", 2256, 1504, 285, 190), 1.5, "13.5in Framework 13");
+    expect_eq(default_output_scale("eDP-1", 2880, 1920, 285, 190), 2.0, "13.5in Framework 13 2.8K");
+    expect_eq(default_output_scale("eDP-1", 2880, 1800, 302, 189), 2.0, "14in 2880x1800 OLED laptop");
+    expect_eq(default_output_scale("eDP-1", 3024, 1964, 302, 196), 2.0, "14.2in 3024x1964 laptop");
+    expect_eq(default_output_scale("eDP-1", 2560, 1600, 345, 215), 1.5, "16in 2560x1600 laptop");
+    expect_eq(default_output_scale("eDP-1", 3840, 2400, 345, 215), 2.25, "16in 4K laptop");
+    expect_eq(default_output_scale("eDP-1", 3840, 2400, 288, 180), 2.75, "13.4in 4K laptop");
 
-    // Same panel geometry gets lower scale on internal (105.6 DPI) vs external (96 DPI).
+    // Same panel geometry gets lower scale on internal (125 DPI) vs external (96 DPI).
+    expect_eq(default_output_scale("DP-1", 3840, 2400, 288, 180), 3.0, "13.4in 4K external clamps to 3.0");
     expect_eq(default_output_scale("DP-1", 1920, 1080, 344, 194), 1.5, "15.6in 1080p external");
-    expect_eq(default_output_scale("eDP-1", 1920, 1080, 344, 194), 1.25, "15.6in 1080p internal");
+    expect_eq(default_output_scale("eDP-1", 1920, 1080, 344, 194), 1.0, "15.6in 1080p internal");
 
     // Logical short-axis floor keeps small screens >= 720 logical px.
     expect_eq(default_output_scale("DSI-1", 1280, 800, 151, 94), 1.0, "7in 1280x800 handheld stays 1.0");
