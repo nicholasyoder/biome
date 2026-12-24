@@ -6,6 +6,7 @@ Changelog
   - Add window hotkeys (`Super+Arrows` to snap, maximize, restore and minimize, `Alt+F4`, `Alt+Space`), rebindable along with the workspace ones under `[Keybindings]` in `Biome.conf`, and `Super+drag` / `Super+right-drag` to move and resize
   - Add drawing tablet and pen support (`tablet-v2`): pressure, tilt, erasers and tablet buttons in apps that support them, and a regular pointer everywhere else
   - Add input method support (`text-input-v3`, `input-method-v2`) for typing Chinese, Japanese, Korean and more with IBus or Fcitx, and for on-screen keyboards
+  - Fix windows being slightly blurry at fractional scales, depending on their position and size
 
 * Release 0.7.0 - 2026-12-11
   - Automatically pick a 25%-step default HiDPI scale in `[1.0, 3.0]` from EDID DPI when an unconfigured monitor connects, with sanity guards so TVs and malformed EDIDs stay at `1.0`

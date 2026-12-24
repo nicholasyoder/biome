@@ -41,11 +41,12 @@ session logs or design discussion.
 
 ## 0.8.0 — WM hotkeys & input (Phase 7/8, with Forest 0.16.0)
 
-- **Headless Python functional harness & fractional-scale sharpness test.**
-  Move new functional scenarios onto a stdlib-Python `PrivateBus` harness
-  over standard Wayland protocols (`virtual-input`, `foreign-toplevel`,
-  `ext-image-copy-capture`) and add a CPU-pixman fractional-scale 1:1
-  sharpness check across scales `1`–`2`.
+- **Small test additions.** A `wlr-foreign-toplevel-management` scenario (what
+  Forest's windowlist drives), and a bus config for the integration tests that
+  can't activate the host's D-Bus services.
+- **Pixel-exact decorations at fractional scales.** Client content is
+  (architecture-notes "Pixel-exact windows"), but titlebar and border strips
+  can still be resampled by a pixel.
 
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 

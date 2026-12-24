@@ -8,6 +8,7 @@
 // update_layer_surface_fades(), which own BiomeLayerSurface's lifecycle;
 // this file only ever reads BiomeLayerSurface as data.
 
+#include "core/pixel_crop.h"
 #include "desktop/layer_shell_internal.h"
 
 #include <drm_fourcc.h>
@@ -254,7 +255,11 @@ static CapturedSnapshot capture_background_snapshot(BiomeScanoutFade *fade) {
     wlr_output_state_init(&state);
     wlr_scene_output_state_options options = {};
     options.swapchain = fade->swapchain;
-    bool built = wlr_scene_output_build_state(scene_output, &state, &options);
+    bool built;
+    {
+        PixelExactCrop crop(scene_output); // like output.cpp, so nothing shifts when the fade ends
+        built = wlr_scene_output_build_state(scene_output, &state, &options);
+    }
 
     wlr_output_lock_attach_render(fade->output->wlr, false);
 

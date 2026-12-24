@@ -47,6 +47,9 @@ add_executable(biome
     output_config.cpp
     output_scale.h
     output_scale.cpp
+    # Pixel-exact window geometry at fractional scales.
+    pixel_align.cpp
+    pixel_crop.cpp
     fade_config.h
     fade_config.cpp
     touchpad_config.h

@@ -128,6 +128,8 @@ static void xdg_toplevel_commit(wl_listener *listener, void *data) {
         }
     }
 
+    toplevel_align_to_pixels(toplevel);
+
     // The client may have resized itself, or changed its title, outside of
     // an interactive grab - keep the decoration in sync.
     render_toplevel_decoration(toplevel);
