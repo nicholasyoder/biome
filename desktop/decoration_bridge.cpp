@@ -317,7 +317,7 @@ void rerender_all_decorations(BiomeServer *server) {
 }
 
 void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name,
-                             const QColor &accent) {
+                             const QColor &accent, double scale, double text_scale) {
     // Content stays put: remember where each window's content sits, restyle,
     // then move the frame so the content origin is unchanged.
     std::vector<std::pair<BiomeToplevel *, wlr_box>> origins;
@@ -329,7 +329,7 @@ void reload_decoration_theme(BiomeServer *server, const QString &dir, const QStr
             0, 0}});
     }
 
-    biome_decoration::load_decoration_theme(dir, name, accent);
+    biome_decoration::load_decoration_theme(dir, name, accent, scale, text_scale);
 
     for (auto &[tl, origin] : origins) {
         tl->decoration_frame->repolish();

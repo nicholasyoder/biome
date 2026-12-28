@@ -21,7 +21,7 @@ BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(xcb-ewmh)
 BuildRequires:  cmake(Qt6Widgets)
-BuildRequires:  cmake(ForestTheme) >= 0.12.0
+BuildRequires:  cmake(ForestTheme) >= 0.17.0
 BuildRequires:  qt6-qtsvg
 BuildRequires:  dbus-daemon
 

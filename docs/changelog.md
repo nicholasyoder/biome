@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Support `[Theme] scale` and `text_scale` in `Biome.conf` (reloaded live), scaling window decorations, menus, and the Alt-Tab switcher to follow Forest's global UI size
   - Add drop shadows to floating windows, with color, opacity, blur and offset set by the theme
 
 * Release 0.8.0 - 2026-12-24

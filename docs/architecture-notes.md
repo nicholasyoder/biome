@@ -816,7 +816,12 @@ over it.
 The theme's `[Palette]` is applied to the app palette (with optional `[Theme] accent=` overriding `highlight`), and `theme.cpp` prepends
 palette-derived QSS defaults (currently the snap/Alt-Tab highlight, from
 `highlight`) that a layer's `biome.css` can override. The built-in theme keeps
-Qt's default palette and its own hardcoded highlight.
+Qt's default palette and its own hardcoded highlight. Optional `[Theme] scale=`
+(default `1.0`) and `text_scale=` (absent = follow `scale`), clamped to
+`foresttheme::kMinUiScale..kMaxUiScale` (`0.75..2.5`), are passed to
+`foresttheme::stylesheet()` (and `scaleStylesheet()` for `builtin.qss`) so
+decorations, window menus, and the Alt-Tab switcher follow the shell's global UI
+size.
 
 Live reload: `theme_watcher` (`ipc/theme_watcher.cpp`) does the initial
 decoration-theme and icon-theme load, then watches `~/.config/Biome/Biome.conf`

@@ -22,12 +22,28 @@
 #include <QObject>
 #include <QSettings>
 #include <QTimer>
+#include <forest-theme/foresttheme.h>
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <utility>
 
 namespace {
+
+double parse_theme_scale(const BiomeConfig &cfg, const char *key, double fallback) {
+    const QVariant raw = cfg.value(QLatin1String(key));
+    if (!raw.isValid()) {
+        return fallback;
+    }
+    bool ok = false;
+    const double val = raw.toDouble(&ok);
+    if (!ok || !std::isfinite(val) || val <= 0.0) {
+        return fallback;
+    }
+    return std::clamp(val, foresttheme::kMinUiScale, foresttheme::kMaxUiScale);
+}
 
 class PlatformThemeFilter : public QObject {
 public:
@@ -57,6 +73,8 @@ struct BiomeThemeWatcher {
     QString dir;
     QString name;
     QColor accent;
+    double scale = 1.0;
+    double text_scale = 0.0;
     QString icon_theme;
     QFont font;
     bool font_reload_pending = false;
@@ -77,15 +95,22 @@ struct BiomeThemeWatcher {
         const QString new_dir = fresh.value(QStringLiteral("Theme/dir")).toString();
         const QString new_name = fresh.value(QStringLiteral("Theme/name")).toString();
         const QColor new_accent(fresh.value(QStringLiteral("Theme/accent")).toString());
-        if (new_dir == dir && new_name == name && new_accent == accent) {
+        const double new_scale = parse_theme_scale(fresh, "Theme/scale", 1.0);
+        const double new_text_scale = parse_theme_scale(fresh, "Theme/text_scale", 0.0);
+        if (new_dir == dir && new_name == name && new_accent == accent
+                && std::abs(new_scale - scale) <= 1e-6
+                && std::abs(new_text_scale - text_scale) <= 1e-6) {
             return;
         }
         dir = new_dir;
         name = new_name;
         accent = new_accent;
-        wlr_log(WLR_DEBUG, "theme-watcher: decoration theme -> '%s' (accent=%s)",
-                qPrintable(name), accent.isValid() ? qPrintable(accent.name()) : "default");
-        reload_decoration_theme(server, dir, name, accent);
+        scale = new_scale;
+        text_scale = new_text_scale;
+        wlr_log(WLR_DEBUG, "theme-watcher: decoration theme -> '%s' (accent=%s, scale=%.2f, text_scale=%.2f)",
+                qPrintable(name), accent.isValid() ? qPrintable(accent.name()) : "default",
+                scale, text_scale);
+        reload_decoration_theme(server, dir, name, accent, scale, text_scale);
     }
 
     void on_platform_theme_change() {
@@ -99,7 +124,7 @@ struct BiomeThemeWatcher {
         if (new_font != font) {
             font = new_font;
             wlr_log(WLR_DEBUG, "theme-watcher: platform font -> '%s'", qPrintable(font.toString()));
-            reload_decoration_theme(server, dir, name, accent);
+            reload_decoration_theme(server, dir, name, accent, scale, text_scale);
         }
     }
 
@@ -112,7 +137,7 @@ struct BiomeThemeWatcher {
         QTimer::singleShot(0, platform_filter.get(), [this] {
             font_reload_pending = false;
             font = QApplication::font();
-            reload_decoration_theme(server, dir, name, accent);
+            reload_decoration_theme(server, dir, name, accent, scale, text_scale);
         });
     }
 
@@ -131,7 +156,9 @@ void theme_watcher_init(BiomeServer *server) {
     w->dir = biome_config().value(QStringLiteral("Theme/dir")).toString();
     w->name = biome_config().value(QStringLiteral("Theme/name")).toString();
     w->accent = QColor(biome_config().value(QStringLiteral("Theme/accent")).toString());
-    biome_decoration::load_decoration_theme(w->dir, w->name, w->accent);
+    w->scale = parse_theme_scale(biome_config(), "Theme/scale", 1.0);
+    w->text_scale = parse_theme_scale(biome_config(), "Theme/text_scale", 0.0);
+    biome_decoration::load_decoration_theme(w->dir, w->name, w->accent, w->scale, w->text_scale);
 
     const bool platform_owns_icons = init_icon_theme();
     w->icon_theme = QIcon::themeName();
