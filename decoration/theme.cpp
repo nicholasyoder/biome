@@ -54,34 +54,35 @@ QString apply_palette(const QString &dir, const QStringList &layers, const QColo
         .arg(hl.red()).arg(hl.green()).arg(hl.blue());
 }
 
-QString external_stylesheet(const QString &dir, const QString &name, const QColor &accent) {
+QString external_stylesheet(const QString &dir, const QString &name, const QColor &accent,
+                            double scale, double text_scale) {
     if (!QFileInfo::exists(QDir(dir).filePath(name + "/theme.conf"))) {
         qWarning("biome: theme '%s' not found in %s", qPrintable(name), qPrintable(dir));
         return {};
     }
     const QStringList layers = foresttheme::chain(dir, name);
-    const QString biome_sheet = foresttheme::stylesheet(dir, layers, {"biome"});
-    if (biome_sheet.trimmed().isEmpty()) {
+    if (foresttheme::stylesheet(dir, layers, {"biome"}).trimmed().isEmpty()) {
         qWarning("biome: theme '%s' has no biome.css layers", qPrintable(name));
         return {};
     }
     // shared.css is shared with Forest's own menus (fstyleloader).
-    const QString shared_sheet = foresttheme::stylesheet(dir, layers, {"shared"});
-    return apply_palette(dir, layers, accent) + biome_sheet + shared_sheet;
+    const QString combined = foresttheme::stylesheet(dir, layers, {"biome", "shared"}, scale, text_scale);
+    return apply_palette(dir, layers, accent) + combined;
 }
 
 } // namespace
 
-void load_decoration_theme(const QString &dir, const QString &name, const QColor &accent) {
+void load_decoration_theme(const QString &dir, const QString &name, const QColor &accent,
+                           double scale, double text_scale) {
     ensure_decoration_resources_registered();
 
     QApplication::setPalette(QApplication::style()->standardPalette()); // drop a previous theme's palette
     QString stylesheet;
     if (!dir.isEmpty() && !name.isEmpty()) {
-        stylesheet = external_stylesheet(dir, name, accent);
+        stylesheet = external_stylesheet(dir, name, accent, scale, text_scale);
     }
     if (stylesheet.isEmpty()) {
-        stylesheet = read_file(kBuiltinPath);
+        stylesheet = foresttheme::scaleStylesheet(read_file(kBuiltinPath), scale, text_scale);
     }
     qApp->setStyleSheet(stylesheet);
     QPixmapCache::clear();

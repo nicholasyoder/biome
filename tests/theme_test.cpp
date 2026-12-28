@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include "decoration/menu.h"
 #include "decoration/shadow.h"
 #include "decoration/theme.h"
 
@@ -174,6 +175,65 @@ int main(int argc, char **argv) {
         expect(qAlpha(corner.pixel(corner.width() - 1, corner.height() - 1)) == 0, "no shadow under the frame");
         const QImage &left = shadow->images[3];
         expect(qAbs(qAlpha(left.pixel(left.width() - 1, 0)) - 64) <= 5, "shadow is at half strength at its edge");
+    }
+
+    // UI and text scale: built-in fallback, external themes, frame metrics, shadow radius, and menus.
+    {
+        using namespace biome_decoration;
+        load_decoration_theme({}, {}, {}, 1.0, 0.0);
+        std::unique_ptr<DecorationFrame> frame(create_decoration_frame());
+        const auto m100 = frame->metrics(false);
+        const auto menu100 = render_menu(0, {{1, "Restore", false, true, false, false, {}},
+                                             {2, "Close", false, true, false, false, {}}}, -1, 1.0);
+
+        load_decoration_theme({}, {}, {}, 1.5, 0.0);
+        frame->repolish();
+        frame->layoutFor(200, 200);
+        frame->invalidateMetrics();
+        const auto m150 = frame->metrics(false);
+        expect(m150.left > m100.left && m150.top > m100.top && m150.bottom > m100.bottom,
+            "builtin theme metrics grow at 1.5x scale");
+        expect(qApp->styleSheet().contains(QStringLiteral("* { font-size:")),
+            "scaled builtin theme emits base font-size rule");
+        const auto menu150 = render_menu(0, {{1, "Restore", false, true, false, false, {}},
+                                             {2, "Close", false, true, false, false, {}}}, -1, 1.0);
+        expect(menu150.frame.logical_width > menu100.frame.logical_width
+               && menu150.frame.logical_height > menu100.frame.logical_height,
+            "rendered window menu grows at 1.5x scale");
+
+        // External theme: scales borders and shadowRadius, keeps shadowBlur/OffsetY unscaled,
+        // and supports independent text_scale.
+        write_file(dir + "/scaled/theme.conf", "[General]\nname=Scaled\n");
+        write_file(dir + "/scaled/biome.css",
+            "biome_decoration--DecorationFrame#biomeFrame { qproperty-shadowBlur: 24; qproperty-shadowRadius: 15; qproperty-shadowOffsetY: 6; qproperty-shadowColor: rgba(0, 0, 0, 50%); }\n"
+            "QWidget#biomeBorderLeft { min-width: 4px; }\n"
+            "QWidget#biomeBorderRight { min-width: 4px; }\n"
+            "QWidget#biomeBorderBottom { min-height: 4px; }\n"
+            "biome_decoration--DecorationButton { padding: 4px 8px; qproperty-iconSize: 8px 8px; }\n");
+        write_file(dir + "/scaled/shared.css", "QMenu { icon-size: 22px; padding: 6px; }\n");
+
+        load_decoration_theme(dir, QStringLiteral("scaled"), {}, 1.5, 0.0);
+        frame->repolish();
+        frame->layoutFor(200, 200);
+        frame->invalidateMetrics();
+        const auto ext150 = frame->metrics(false);
+        expect(ext150.left == 6 && ext150.right == 6 && ext150.bottom == 6,
+            "external theme 4px borders scale to 6px at 1.5x");
+        const ShadowStyle sh150 = frame->shadowStyle();
+        expect(sh150.radius == 23 && sh150.blur == 24 && sh150.offset_y == 6,
+            "external theme scales shadowRadius while keeping shadowBlur and shadowOffsetY");
+        expect(qApp->styleSheet().contains(QStringLiteral("icon-size: 33px;")),
+            "external theme shared.css icon-size scales to 33px at 1.5x");
+
+        load_decoration_theme(dir, QStringLiteral("scaled"), {}, 1.0, 1.5);
+        frame->repolish();
+        frame->layoutFor(200, 200);
+        frame->invalidateMetrics();
+        const auto extTextOnly = frame->metrics(false);
+        expect(extTextOnly.left == 4 && extTextOnly.right == 4 && extTextOnly.bottom == 4,
+            "text_scale-only keeps UI borders at 1.0x");
+        expect(qApp->styleSheet().contains(QStringLiteral("* { font-size:")),
+            "text_scale-only emits base font-size rule");
     }
 
     if (failures != 0) {

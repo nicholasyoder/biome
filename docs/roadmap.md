@@ -41,9 +41,6 @@ session logs or design discussion.
 
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 
-- **Decoration size.** `[Theme]` scale and text scale in `Biome.conf`, passed to `foresttheme`'s CSS
-  scaling, so decorations and the switcher follow Forest's UI size (design in
-  Forest's `docs/ui-size-and-profiles.md`).
 - **Multi-column snapping.** Column widths beyond today's halves and quarters,
   reachable both by dragging a window (new snap zones with preview) and through
   new `[Keybindings]` actions.

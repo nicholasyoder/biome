@@ -38,7 +38,7 @@ void rerender_all_decorations(BiomeServer *server);
 // restyles, then re-lays-out and re-renders every toplevel's frame, keeping
 // each window's content in place and re-fitting maximized/fullscreen ones.
 void reload_decoration_theme(BiomeServer *server, const QString &dir, const QString &name,
-                             const QColor &accent = {});
+                             const QColor &accent = {}, double scale = 1.0, double text_scale = 0.0);
 
 // Which strip of a window frame buffer is, if any.
 std::optional<biome_decoration::Strip> decoration_strip_of(const wlr_scene_buffer *buffer);
