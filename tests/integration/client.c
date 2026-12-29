@@ -130,6 +130,8 @@ static volatile sig_atomic_t unlock_requested;
 static volatile sig_atomic_t drop_inhibitor_requested;
 static uint32_t layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
 static uint32_t layer_arg_kb = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+static uint32_t panel_arg_edge = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+static uint32_t panel_arg_size = 30;
 static const char *mode;
 static int started;
 static struct wl_surface *window_surface;
@@ -337,6 +339,7 @@ static void layer_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t s
     zwlr_layer_surface_v1_ack_configure(l, serial);
     wl_surface_attach(s, make_buffer((int)w, (int)h, 0xff808080), 0, 0);
     wl_surface_commit(s);
+    say("configure %ux%u", w, h);
     say("ready");
 }
 static void layer_closed(void *d, struct zwlr_layer_surface_v1 *l) {
@@ -354,10 +357,13 @@ static void setup_output(struct output *o) {
         o->surface = wl_compositor_create_surface(compositor);
         struct zwlr_layer_surface_v1 *l =
             zwlr_layer_shell_v1_get_layer_surface(layer_shell, o->surface, o->wl, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "panel");
-        zwlr_layer_surface_v1_set_anchor(l, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                                                ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-        zwlr_layer_surface_v1_set_size(l, 0, 30);
-        zwlr_layer_surface_v1_set_exclusive_zone(l, 30);
+        const int vertical =
+            panel_arg_edge == ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT || panel_arg_edge == ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+        const uint32_t span = vertical ? (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
+                                       : (ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_anchor(l, panel_arg_edge | span);
+        zwlr_layer_surface_v1_set_size(l, vertical ? panel_arg_size : 0, vertical ? 0 : panel_arg_size);
+        zwlr_layer_surface_v1_set_exclusive_zone(l, (int32_t)panel_arg_size);
         zwlr_layer_surface_v1_add_listener(l, &layer_listener, o->surface);
         wl_surface_commit(o->surface);
     } else if (!strcmp(mode, "overlay-dim")) {
@@ -2687,6 +2693,22 @@ int main(int argc, char **argv) {
         sigaction(SIGUSR1, &sa, NULL);
         lock = ext_session_lock_manager_v1_lock(lock_manager);
         ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
+    } else if (!strcmp(mode, "panel")) {
+        if (argc > 2) {
+            if (!strcmp(argv[2], "bottom")) {
+                panel_arg_edge = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+            } else if (!strcmp(argv[2], "left")) {
+                panel_arg_edge = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+            } else if (!strcmp(argv[2], "right")) {
+                panel_arg_edge = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+            } else {
+                panel_arg_edge = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+            }
+        }
+        if (argc > 3) {
+            int parsed = atoi(argv[3]);
+            if (parsed > 0) panel_arg_size = (uint32_t)parsed;
+        }
     } else if (!strcmp(mode, "layer")) {
         if (argc > 2 && !strcmp(argv[2], "top")) {
             layer_arg_layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP;
