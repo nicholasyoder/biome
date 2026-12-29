@@ -116,10 +116,11 @@ void arrange_layers(BiomeOutput *output) {
     // Two passes (as sway): every exclusive-zone claim across all layers is
     // resolved before any non-exclusive surface is placed, so e.g. an
     // overlay-layer popup still avoids a top-layer panel's reserved strip.
+    // Reverse (oldest-first, matching sway): first-created panel wins corners.
     for (bool exclusive_pass : {true, false}) {
         for (uint32_t layer : kLayersMostToLeastPriority) {
             BiomeLayerSurface *wrapper;
-            wl_list_for_each(wrapper, &output->server->layer.surfaces, link) {
+            wl_list_for_each_reverse(wrapper, &output->server->layer.surfaces, link) {
                 if (wrapper->output != output || wrapper->layer_surface->current.layer != layer) {
                     continue;
                 }
