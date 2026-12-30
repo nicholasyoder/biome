@@ -12,6 +12,7 @@
 #include "core/lock_state.h"
 #include "core/touchpad_config.h"
 #include "wlroots.hpp"
+#include "desktop/snap_layout.h"
 
 #include <cstddef>
 #include <string>
@@ -30,21 +31,6 @@ enum class BiomeCursorMode {
     Passthrough,
     Move,
     Resize,
-};
-
-// Window snap targets. Top is "maximize" (drag to the top edge); the *Half
-// zones are menu-only.
-enum class SnapZone {
-    None,
-    Left,
-    Right,
-    TopHalf,
-    BottomHalf,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-    Top,
 };
 
 // Alt-Tab (desktop/switcher.cpp). order is the MRU snapshot frozen at the
@@ -167,14 +153,17 @@ struct BiomeGrab {
     uint32_t super_button = 0;
 };
 
-// Drag-to-edge snapping (desktop/toplevel.cpp). A zone activates after the
-// pointer dwells in it; preview_zone None = hidden.
+// Drag-to-edge/seam snapping (desktop/toplevel.cpp). A zone activates after the
+// pointer dwells in it; !preview_target.active() = hidden.
 struct BiomeSnap {
     wlr_scene_buffer *preview = nullptr;
-    SnapZone preview_zone = SnapZone::None;
+    SnapTarget preview_target = {};
+    bool preview_has_reflow = false;
+    double preview_x = 0, preview_y = 0;
     wlr_output *output = nullptr; // output of the active/pending zone
     wl_event_source *dwell_timer = nullptr;
-    SnapZone pending = SnapZone::None;
+    SnapTarget pending = {};
+    bool pending_has_reflow = false;
     double anchor_x = 0, anchor_y = 0;
     double pending_x = 0, pending_y = 0;
 };

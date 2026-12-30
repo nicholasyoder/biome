@@ -41,9 +41,10 @@ session logs or design discussion.
 
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 
-- **Multi-column snapping.** Column widths beyond today's halves and quarters,
-  reachable both by dragging a window (new snap zones with preview) and through
-  new `[Keybindings]` actions.
+- **Linked resizing for snapped windows.** Keep shared edges of snapped windows
+  glued together when resizing one of them so adjacent columns or rows resize to
+  fill the gap instead of detaching from the snap layout, allowing unequal
+  column widths and row heights.
 
 ## 0.10.0 — touchpad gestures (with Forest 0.18.0)
 

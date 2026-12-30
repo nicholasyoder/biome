@@ -95,7 +95,7 @@ static void create_shadow(BiomeToplevel *toplevel) {
 // Fits the current shadow around a client of width x height.
 static void update_shadow(BiomeToplevel *toplevel, int width, int height) {
     if (!toplevel->reposition_pending) {
-        toplevel->shadow_floating = !toplevel->maximized && toplevel->snap_zone == SnapZone::None;
+        toplevel->shadow_floating = !toplevel->maximized && !toplevel->snap.active();
     }
     const auto &shadow = toplevel->shadow;
     const bool shown = shadow != nullptr && toplevel->shadow_floating && width > 0 && height > 0;

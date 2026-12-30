@@ -224,7 +224,7 @@ void begin_interactive(BiomeToplevel *toplevel, BiomeCursorMode mode, uint32_t e
 static void process_cursor_move(BiomeServer *server, uint32_t time) {
     (void)time;
     BiomeToplevel *toplevel = server->grab.toplevel;
-    if (toplevel->maximized || toplevel->snap_zone != SnapZone::None) {
+    if (toplevel->maximized || toplevel->snap.active()) {
         // A titlebar press left the maximized state untouched (see
         // handle_decoration_click) so a plain click-and-release doesn't
         // unmaximize. Now that the pointer has actually moved, restore the

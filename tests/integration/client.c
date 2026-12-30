@@ -24,6 +24,7 @@
 //          logo-up|logo-down|logo-left|logo-right|alt-f4|alt-space>  send
 //        a chord via virtual-keyboard-unstable-v1
 //   super-drag <left|right>  move the pointer 100,50 with Super and that button held
+//   snap-drag <x0> <y0> <x1> <y1> [dwell_ms]  Super+left drag from (x0,y0) to (x1,y1) on a 1280x720 output
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
@@ -1408,7 +1409,7 @@ static int run_vkey(uint32_t keycode, int hold) {
 
 static const char chord_keymap[] =
     "xkb_keymap {\n"
-    "xkb_keycodes { <ESC> = 9; <AE02> = 11; <TAB> = 23; <LCTL> = 37; <AC08> = 45; <LALT> = 64; <SPCE> = 65; <FK01> = 67; <FK04> = 70; <UP> = 111; <LEFT> = 113; <RGHT> = 114; <DOWN> = 116; <LWIN> = 133; };\n"
+    "xkb_keycodes { <ESC> = 9; <AE01> = 10; <AE02> = 11; <AE03> = 12; <AE04> = 13; <AE05> = 14; <TAB> = 23; <LCTL> = 37; <AC08> = 45; <LALT> = 64; <SPCE> = 65; <FK01> = 67; <FK04> = 70; <UP> = 111; <LEFT> = 113; <RGHT> = 114; <DOWN> = 116; <LWIN> = 133; };\n"
     "xkb_types {\n"
     "  type \"ONE_LEVEL\" { modifiers = none; };\n"
     "  type \"CTRL+ALT\" { modifiers = Control+Mod1; map[Control+Mod1] = Level2; };\n"
@@ -1416,7 +1417,11 @@ static const char chord_keymap[] =
     "xkb_compatibility { interpret Any { action = NoAction(); }; };\n"
     "xkb_symbols {\n"
     "  key <ESC> { [ Escape ] };\n"
+    "  key <AE01> { [ 1 ] };\n"
     "  key <AE02> { [ 2 ] };\n"
+    "  key <AE03> { [ 3 ] };\n"
+    "  key <AE04> { [ 4 ] };\n"
+    "  key <AE05> { [ 5 ] };\n"
     "  key <TAB> { [ Tab ] };\n"
     "  key <LCTL> { [ Control_L ] };\n"
     "  key <AC08> { [ k ] };\n"
@@ -1475,6 +1480,36 @@ static int run_super_drag(const char *which) {
     return 0;
 }
 
+static int run_snap_drag(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int dwell_ms) {
+    if (!vk_manager || !vp_manager || !seat) {
+        fprintf(stderr, "virtual input globals missing\n");
+        return 1;
+    }
+    struct zwp_virtual_keyboard_v1 *vk = create_chord_keyboard();
+    struct zwlr_virtual_pointer_v1 *vp = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vp_manager, seat);
+    zwlr_virtual_pointer_v1_motion_absolute(vp, 1, x0, y0, 1280, 720);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwp_virtual_keyboard_v1_key(vk, 1, 125, WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_modifiers(vk, 64, 0, 0, 0);
+    zwlr_virtual_pointer_v1_button(vp, 2, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwlr_virtual_pointer_v1_motion_absolute(vp, 3, x1, y1, 1280, 720);
+    zwlr_virtual_pointer_v1_frame(vp);
+    wl_display_roundtrip(display);
+    if (dwell_ms > 0) {
+        usleep((useconds_t)dwell_ms * 1000);
+    }
+    zwlr_virtual_pointer_v1_button(vp, 4, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_frame(vp);
+    zwp_virtual_keyboard_v1_key(vk, 5, 125, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+    wl_display_roundtrip(display);
+    zwlr_virtual_pointer_v1_destroy(vp);
+    zwp_virtual_keyboard_v1_destroy(vk);
+    wl_display_roundtrip(display);
+    return 0;
+}
+
 static int run_vchord(const char *chord) {
     if (!vk_manager || !seat) {
         fprintf(stderr, "virtual-keyboard global missing\n");
@@ -1518,6 +1553,21 @@ static int run_vchord(const char *chord) {
         mods = 64;
     } else if (!strcmp(chord, "logo-right")) {
         keycode = 106;
+        mods = 64;
+    } else if (!strcmp(chord, "logo-1")) {
+        keycode = 2; // KEY_1
+        mods = 64;
+    } else if (!strcmp(chord, "logo-2")) {
+        keycode = 3; // KEY_2
+        mods = 64;
+    } else if (!strcmp(chord, "logo-3")) {
+        keycode = 4; // KEY_3
+        mods = 64;
+    } else if (!strcmp(chord, "logo-4")) {
+        keycode = 5; // KEY_4
+        mods = 64;
+    } else if (!strcmp(chord, "logo-5")) {
+        keycode = 6; // KEY_5
         mods = 64;
     } else if (!strcmp(chord, "alt-f4")) {
         keycode = 62;
@@ -2637,6 +2687,15 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "super-drag")) {
         return run_super_drag(argc > 2 ? argv[2] : "left");
+    }
+    if (!strcmp(mode, "snap-drag")) {
+        if (argc < 6) {
+            fprintf(stderr, "snap-drag needs x0 y0 x1 y1 [dwell_ms]\n");
+            return 2;
+        }
+        return run_snap_drag((uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]),
+            (uint32_t)atoi(argv[4]), (uint32_t)atoi(argv[5]),
+            argc > 6 ? atoi(argv[6]) : 450);
     }
     if (!strcmp(mode, "vptr")) {
         const char *out = argc > 2 ? argv[2] : NULL;

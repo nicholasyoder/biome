@@ -2,6 +2,7 @@ Changelog
 ============
 
 * Unreleased
+  - Add multi-column and multi-row window snapping: drag onto interior window seams or screen edges to fill available space or reflow into up to four equal columns/rows (the top edge maximizes only when no windows are snapped), and bind thirds or two-thirds widths in `[Keybindings]`
   - Give shared screen corners to the first-created layer-shell panel instead of the newest, matching sway
   - Support `[Theme] scale` and `text_scale` in `Biome.conf` (reloaded live), scaling window decorations, menus, and the Alt-Tab switcher to follow Forest's global UI size
   - Add drop shadows to floating windows, with color, opacity, blur and offset set by the theme

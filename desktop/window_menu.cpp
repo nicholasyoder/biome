@@ -130,9 +130,9 @@ std::vector<MenuEntry> snap_entries(const BiomeToplevel *t) {
         entries.push_back(e);
     };
     auto zone = [&](SnapZone z, const char *label, MenuEntry::Zone rect) {
-        add(kSnapBase + static_cast<int>(z), label, t->snap_zone == z, rect);
+        add(kSnapBase + static_cast<int>(z), label, t->snap == snap_slot_for_zone(z), rect);
     };
-    if (t->maximized || t->snap_zone != SnapZone::None) {
+    if (t->maximized || t->snap.active()) {
         add(kMaximize, "Restore");
     } else {
         add(kMaximize, "Maximize");
@@ -298,7 +298,7 @@ void activate(BiomeWindowMenu &g, int id) {
     window_menu_close(server);
     switch (id) {
     case kMaximize:
-        if (t->snap_zone != SnapZone::None) {
+        if (t->snap.active()) {
             set_toplevel_snapped(t, SnapZone::None);
         } else {
             set_toplevel_maximized(t, !t->maximized);
