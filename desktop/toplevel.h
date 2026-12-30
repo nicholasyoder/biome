@@ -45,9 +45,9 @@ struct BiomeToplevel {
     bool maximized = false;
     wlr_box restore_box = {};
 
-    // Snapped to a half/quarter of the output (set_toplevel_snapped). Shares
-    // restore_box with maximize; never set together with maximized.
-    SnapZone snap_zone = SnapZone::None;
+    // Snapped to a column/row slot on its output (set_toplevel_snapped).
+    // Shares restore_box with maximize; never active together with maximized.
+    SnapSlot snap = {};
 
     // Independent of maximized, which survives a fullscreen round trip. While
     // set, scene_tree is in layers.fullscreen until another window on its
@@ -307,6 +307,9 @@ void set_toplevel_maximized(BiomeToplevel *toplevel, bool maximized, wlr_output 
 
 // Snaps to zone on output's usable area (Top = maximize); None restores.
 void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *output = nullptr);
+
+// Snaps to an arbitrary grid slot (empty slot restores).
+void set_toplevel_snapped_slot(BiomeToplevel *toplevel, SnapSlot slot, wlr_output *output = nullptr);
 
 // Drops the snapped state without moving or resizing (the user is resizing it).
 void toplevel_clear_snap(BiomeToplevel *toplevel);

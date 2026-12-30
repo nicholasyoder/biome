@@ -64,11 +64,21 @@ int main() {
     expect(defaults.size() == bound, "every default binds, none collide");
     expect(trigger_of(defaults, KeyAction::SnapLeft) == "Meta+Left", "snap-left default");
     expect(trigger_of(defaults, KeyAction::SnapTop).isEmpty(), "snap-top unbound by default");
+    expect(trigger_of(defaults, KeyAction::SnapLeftThird).isEmpty(), "snap-left-third unbound by default");
+    expect(trigger_of(defaults, KeyAction::SnapCenterThird).isEmpty(), "snap-center-third unbound by default");
+    expect(trigger_of(defaults, KeyAction::SnapRightThird).isEmpty(), "snap-right-third unbound by default");
+    expect(trigger_of(defaults, KeyAction::SnapLeftTwoThirds).isEmpty(), "snap-left-two-thirds unbound by default");
+    expect(trigger_of(defaults, KeyAction::SnapRightTwoThirds).isEmpty(), "snap-right-two-thirds unbound by default");
 
     const auto custom = resolve(dir,
         "[Keybindings]\n"
         "snap-left=CTRL+LOGO+h\n"
         "snap-top=LOGO+t\n"
+        "snap-left-third=LOGO+1\n"
+        "snap-center-third=LOGO+2\n"
+        "snap-right-third=LOGO+3\n"
+        "snap-left-two-thirds=LOGO+4\n"
+        "snap-right-two-thirds=LOGO+5\n"
         "close=\n"
         "maximize=nonsense+\n"
         "window-menu=LOGO\n"
@@ -76,6 +86,11 @@ int main() {
         "workspace-1=ALT+tab\n");
     expect(trigger_of(custom, KeyAction::SnapLeft) == "Ctrl+Meta+h", "override");
     expect(trigger_of(custom, KeyAction::SnapTop) == "Meta+t", "bind an unbound action");
+    expect(trigger_of(custom, KeyAction::SnapLeftThird) == "Meta+1", "bind snap-left-third");
+    expect(trigger_of(custom, KeyAction::SnapCenterThird) == "Meta+2", "bind snap-center-third");
+    expect(trigger_of(custom, KeyAction::SnapRightThird) == "Meta+3", "bind snap-right-third");
+    expect(trigger_of(custom, KeyAction::SnapLeftTwoThirds) == "Meta+4", "bind snap-left-two-thirds");
+    expect(trigger_of(custom, KeyAction::SnapRightTwoThirds) == "Meta+5", "bind snap-right-two-thirds");
     expect(trigger_of(custom, KeyAction::Close).isEmpty(), "empty value unbinds");
     expect(trigger_of(custom, KeyAction::Maximize) == "Meta+Up", "unparseable keeps default");
     expect(trigger_of(custom, KeyAction::WindowMenu) == "Alt+space", "bare modifier keeps default");

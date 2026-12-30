@@ -178,7 +178,7 @@ bool run_window_action(BiomeServer *server, KeyAction action) {
     case KeyAction::RestoreOrMinimize:
         if (toplevel->maximized) {
             set_toplevel_maximized(toplevel, false);
-        } else if (toplevel->snap_zone != SnapZone::None) {
+        } else if (toplevel->snap.active()) {
             set_toplevel_snapped(toplevel, SnapZone::None);
         } else {
             set_toplevel_minimized(toplevel, true);
@@ -192,6 +192,11 @@ bool run_window_action(BiomeServer *server, KeyAction action) {
     case KeyAction::SnapTopRight: set_toplevel_snapped(toplevel, SnapZone::TopRight); break;
     case KeyAction::SnapBottomLeft: set_toplevel_snapped(toplevel, SnapZone::BottomLeft); break;
     case KeyAction::SnapBottomRight: set_toplevel_snapped(toplevel, SnapZone::BottomRight); break;
+    case KeyAction::SnapLeftThird: set_toplevel_snapped(toplevel, SnapZone::LeftThird); break;
+    case KeyAction::SnapCenterThird: set_toplevel_snapped(toplevel, SnapZone::CenterThird); break;
+    case KeyAction::SnapRightThird: set_toplevel_snapped(toplevel, SnapZone::RightThird); break;
+    case KeyAction::SnapLeftTwoThirds: set_toplevel_snapped(toplevel, SnapZone::LeftTwoThirds); break;
+    case KeyAction::SnapRightTwoThirds: set_toplevel_snapped(toplevel, SnapZone::RightTwoThirds); break;
     default: break;
     }
     return true;

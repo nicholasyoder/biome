@@ -31,6 +31,14 @@ add_executable(pixel_align_test
 target_include_directories(pixel_align_test PRIVATE ${CMAKE_SOURCE_DIR})
 add_test(NAME pixel_align COMMAND pixel_align_test)
 
+add_executable(snap_layout_test
+    snap_layout_test.cpp
+    ${CMAKE_SOURCE_DIR}/desktop/snap_layout.cpp
+)
+target_include_directories(snap_layout_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(snap_layout_test PRIVATE PkgConfig::WLROOTS)
+add_test(NAME snap_layout COMMAND snap_layout_test)
+
 add_executable(touchpad_config_test
     touchpad_config_test.cpp
     ${CMAKE_SOURCE_DIR}/core/config.cpp

@@ -1124,3 +1124,41 @@ locker.
   `160×100`, `1600×900`, `1600×1000`), when the diagonal falls outside `[5", 30"]`
   (internal) / `[10", 65"]` (external), or when orientation-independent pixel vs.
   physical aspect ratio differs by more than 15%.
+
+## Multi-column snapping (`desktop/snap_layout.{h,cpp}`, `desktop/toplevel.cpp`)
+
+Snapped windows store a 2D rational grid slot (`SnapSlot`: columns
+`[col, col + col_span)` of `cols` and rows `[row, row + row_span)` of `rows`)
+instead of a fixed enum, so halves, quarters, thirds, two-thirds, and dynamic
+multi-column / multi-row layouts share one gap-free geometry, tiled-edge, and
+output-relocation path (`x = area.x + area.width * col / cols`, same for `y`).
+
+- **Outer edges and corner splits.** `snap_hit_at_point()` checks the output's
+  outer 24 px edges and 96 px corners first. When no snapped windows are visible
+  on the output, the outer edges keep their classic behavior (top edge maximizes,
+  left/right/bottom halves, four quarters). Once snapped windows exist, the top
+  edge acts like any other snap edge instead of maximizing: empty space at an
+  outer edge takes the full half if it fits or clips to the open grid area on a
+  12-unit common grid; an occupied outer edge splits or inserts a row/column
+  into that column/row (or replaces that cell once capped), and corners over a
+  full-width row split it horizontally. Hotkey/menu quarter snaps share the
+  same column/row companion split via `snap_companion_reflow()`.
+- **Visible interior seams.** Non-dragged windows on the output and active
+  workspace are walked front-to-back in scene order (`layers.above`, then
+  `layers.toplevels`), stopping at any maximized window and skipping snapped
+  windows occluded by a higher-z snapped slot; floating windows covering `(lx, ly)`
+  suppress seams and corner splits underneath them.
+- **Gap fill vs. reflow (both axes).** Dwelling on an interior edge bordering an
+  empty column or row fills that slot without moving other windows. Dwelling on
+  a shared vertical or horizontal seam inserts a new column or row and reflows
+  that axis equally (column reflow preserves each column's stacked rows; row
+  reflow scopes to the column under the pointer, or full-width row bands when
+  full-width rows are present), capped at `kMaxSnapColumns` / `kMaxSnapRows` (4)
+  and `kMinSnapColumnWidth` (320 logical px) / `kMinSnapRowHeight` (200 logical
+  px). `BiomeSnap` holds no raw toplevel pointers; `snap_drag_finish()`
+  re-evaluates reflow against the live scene at drop time so windows closed
+  mid-dwell never dangle.
+- **Keybindings and snap menu.** Five unbound `[Keybindings]` actions
+  (`snap-left-third`, `snap-center-third`, `snap-right-third`,
+  `snap-left-two-thirds`, `snap-right-two-thirds`) are exposed through `biome.json`;
+  the maximize-button snap menu stays halves and quarters only.

@@ -7,6 +7,8 @@ pkg_check_modules(XCB_EWMH REQUIRED IMPORTED_TARGET xcb-ewmh)
 add_library(biome_desktop STATIC
     app_icon.h
     app_icon.cpp
+    snap_layout.h
+    snap_layout.cpp
     toplevel.h
     toplevel.cpp
     workspace.h

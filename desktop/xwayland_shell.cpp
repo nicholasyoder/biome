@@ -528,7 +528,7 @@ static void xwayland_toplevel_request_configure(wl_listener *listener, void *dat
     BiomeToplevel *toplevel = wl_container_of(listener, toplevel, request_configure);
     auto *event = static_cast<wlr_xwayland_surface_configure_event *>(data);
 
-    if (toplevel->maximized || toplevel->fullscreen || toplevel->snap_zone != SnapZone::None) {
+    if (toplevel->maximized || toplevel->fullscreen || toplevel->snap.active()) {
         wlr_xwayland_surface *xs = toplevel->xwayland_surface;
         wlr_xwayland_surface_configure(xs, xs->x, xs->y, xs->width, xs->height);
         return;

@@ -125,7 +125,7 @@ void toplevel_align_to_pixels(BiomeToplevel *toplevel) {
     BiomeServer *server = toplevel->server;
     // X11 clients draw at 1x and are scaled anyway.
     if (toplevel->type != BiomeToplevelType::Xdg || !toplevel->placed || toplevel->maximized ||
-            toplevel->fullscreen || toplevel->snap_zone != SnapZone::None || toplevel->reposition_pending ||
+            toplevel->fullscreen || toplevel->snap.active() || toplevel->reposition_pending ||
             server->grab.toplevel == toplevel) {
         return;
     }
@@ -580,12 +580,12 @@ void set_toplevel_maximized(BiomeToplevel *toplevel, bool maximized, wlr_output 
             if (wlr_box_empty(&max_box)) {
                 return;
             }
-            if (toplevel->snap_zone == SnapZone::None) {
+            if (!toplevel->snap.active()) {
                 toplevel->restore_box = toplevel->fullscreen_restore_box;
             }
             toplevel->fullscreen_restore_box = max_box;
             toplevel->maximized = true;
-            toplevel->snap_zone = SnapZone::None;
+            toplevel->snap = {};
         } else {
             toplevel->fullscreen_restore_box = toplevel->restore_box;
             toplevel->maximized = false;
@@ -605,7 +605,7 @@ void set_toplevel_maximized(BiomeToplevel *toplevel, bool maximized, wlr_output 
     wlr_box target;
     if (maximized) {
         // A snapped window's restore_box already holds the floating box.
-        if (toplevel->snap_zone == SnapZone::None) {
+        if (!toplevel->snap.active()) {
             toplevel->restore_box.x = static_cast<int>(toplevel->scene_tree->node.x) +
                 decoration_border_width(toplevel, toplevel->maximized);
             toplevel->restore_box.y = static_cast<int>(toplevel->scene_tree->node.y) +
@@ -619,7 +619,7 @@ void set_toplevel_maximized(BiomeToplevel *toplevel, bool maximized, wlr_output 
             return;
         }
         toplevel->maximized = true;
-        toplevel->snap_zone = SnapZone::None;
+        toplevel->snap = {};
     } else {
         target = toplevel->restore_box;
         toplevel->maximized = false;
@@ -641,45 +641,14 @@ void set_toplevel_maximized(BiomeToplevel *toplevel, bool maximized, wlr_output 
     foreign_toplevel_sync_state(toplevel);
 }
 
-static uint32_t snap_tiled_edges(SnapZone zone) {
-    switch (zone) {
-    case SnapZone::Left: return WLR_EDGE_LEFT | WLR_EDGE_TOP | WLR_EDGE_BOTTOM;
-    case SnapZone::Right: return WLR_EDGE_RIGHT | WLR_EDGE_TOP | WLR_EDGE_BOTTOM;
-    case SnapZone::TopHalf: return WLR_EDGE_TOP | WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
-    case SnapZone::BottomHalf: return WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
-    case SnapZone::TopLeft: return WLR_EDGE_TOP | WLR_EDGE_LEFT;
-    case SnapZone::TopRight: return WLR_EDGE_TOP | WLR_EDGE_RIGHT;
-    case SnapZone::BottomLeft: return WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
-    case SnapZone::BottomRight: return WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT;
-    default: return 0;
-    }
-}
-
-// Outer frame box of zone within area (the output's usable area).
-static wlr_box snap_frame_box(const wlr_box &area, SnapZone zone) {
-    int w1 = area.width / 2, w2 = area.width - w1;
-    int h1 = area.height / 2, h2 = area.height - h1;
-    switch (zone) {
-    case SnapZone::Left: return {area.x, area.y, w1, area.height};
-    case SnapZone::Right: return {area.x + w1, area.y, w2, area.height};
-    case SnapZone::TopHalf: return {area.x, area.y, area.width, h1};
-    case SnapZone::BottomHalf: return {area.x, area.y + h1, area.width, h2};
-    case SnapZone::TopLeft: return {area.x, area.y, w1, h1};
-    case SnapZone::TopRight: return {area.x + w1, area.y, w2, h1};
-    case SnapZone::BottomLeft: return {area.x, area.y + h1, w1, h2};
-    case SnapZone::BottomRight: return {area.x + w1, area.y + h1, w2, h2};
-    default: return area;
-    }
-}
-
-// Visible content box for a snapped (non-maximized) frame in zone; empty if
+// Visible content box for a snapped (non-maximized) frame in slot; empty if
 // the output is unknown or too small to hold the decoration.
-static wlr_box snap_target_box(BiomeToplevel *toplevel, SnapZone zone, wlr_output *output) {
+static wlr_box snap_target_box(BiomeToplevel *toplevel, SnapSlot slot, wlr_output *output) {
     wlr_box area = output_target_box(toplevel->server, output);
     if (wlr_box_empty(&area)) {
         return area;
     }
-    wlr_box frame = snap_frame_box(area, zone);
+    wlr_box frame = snap_frame_box(area, slot);
     int left = decoration_border_width(toplevel, false);
     int top = decoration_titlebar_height(toplevel, false);
     wlr_box content = {frame.x + left, frame.y + top,
@@ -692,13 +661,88 @@ static wlr_box snap_target_box(BiomeToplevel *toplevel, SnapZone zone, wlr_outpu
 }
 
 void toplevel_clear_snap(BiomeToplevel *toplevel) {
-    if (toplevel->snap_zone == SnapZone::None) {
+    if (!toplevel->snap.active()) {
         return;
     }
-    toplevel->snap_zone = SnapZone::None;
+    toplevel->snap = {};
     if (toplevel->type == BiomeToplevelType::Xdg) {
         wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, 0);
     }
+}
+
+void set_toplevel_snapped_slot(BiomeToplevel *toplevel, SnapSlot slot, wlr_output *output) {
+    if (toplevel->fullscreen) {
+        return;
+    }
+    if (!slot.active()) {
+        if (!toplevel->snap.active()) {
+            return;
+        }
+        toplevel->snap = {};
+        apply_target_box(toplevel, toplevel->restore_box);
+        if (toplevel->type == BiomeToplevelType::Xdg) {
+            toplevel->reposition_pending_serial = wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, 0);
+        }
+        render_toplevel_decoration(toplevel);
+        return;
+    }
+
+    bool was_maximized = toplevel->maximized;
+    if (!toplevel->snap.active() && !was_maximized) {
+        wlr_box geo;
+        toplevel_get_geometry(toplevel, &geo);
+        toplevel->restore_box = {
+            static_cast<int>(toplevel->scene_tree->node.x) + decoration_border_width(toplevel, false),
+            static_cast<int>(toplevel->scene_tree->node.y) + decoration_titlebar_height(toplevel, false),
+            geo.width, geo.height};
+    }
+    // Un-maximize first so the target uses the normal border metrics.
+    toplevel->maximized = false;
+    wlr_box target = snap_target_box(toplevel, slot, output != nullptr ? output : toplevel_content_output(toplevel));
+    if (wlr_box_empty(&target)) {
+        toplevel->maximized = was_maximized;
+        return;
+    }
+    toplevel->snap = slot;
+    apply_target_box(toplevel, target);
+    if (toplevel->type == BiomeToplevelType::Xdg) {
+        if (was_maximized) {
+            wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
+        }
+        toplevel->reposition_pending_serial =
+            wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, snap_tiled_edges(slot));
+    } else if (was_maximized) {
+        wlr_xwayland_surface_set_maximized(toplevel->xwayland_surface, false, false);
+    }
+    render_toplevel_decoration(toplevel);
+    foreign_toplevel_sync_state(toplevel);
+}
+
+// Collects visible non-dragged toplevels on `output` in front-to-back scene order.
+static void collect_snap_scene_windows(BiomeServer *server, wlr_output *output, BiomeToplevel *exclude,
+        std::vector<BiomeToplevel *> &out_toplevels, std::vector<SnapSceneWindow> &out_windows) {
+    auto visit_tree = [&](wlr_scene_tree *tree) {
+        if (tree == nullptr) {
+            return;
+        }
+        wlr_scene_node *node;
+        wl_list_for_each_reverse(node, &tree->children, link) {
+            if (node->type != WLR_SCENE_NODE_TREE || node->data == nullptr) {
+                continue;
+            }
+            auto *t = static_cast<BiomeToplevel *>(node->data);
+            if (t == exclude || !t->placed || t->minimized || t->fullscreen ||
+                    t->workspace != server->active_workspace || toplevel_content_output(t) != output) {
+                continue;
+            }
+            wlr_box frame = {};
+            toplevel_get_frame_box(t, &frame);
+            out_toplevels.push_back(t);
+            out_windows.push_back({t->maximized, t->snap, frame});
+        }
+    };
+    visit_tree(server->layers.above);
+    visit_tree(server->layers.toplevels);
 }
 
 void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *output) {
@@ -709,78 +753,38 @@ void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *ou
         set_toplevel_maximized(toplevel, true, output);
         return;
     }
-    if (zone == SnapZone::None) {
-        if (toplevel->snap_zone == SnapZone::None) {
-            return;
+    const SnapSlot slot = snap_slot_for_zone(zone);
+    if (slot.active()) {
+        wlr_output *target_output = output != nullptr ? output : toplevel_content_output(toplevel);
+        wlr_box area = output_target_box(toplevel->server, target_output);
+        if (target_output != nullptr && !wlr_box_empty(&area)) {
+            std::vector<BiomeToplevel *> scene_toplevels;
+            std::vector<SnapSceneWindow> windows;
+            collect_snap_scene_windows(toplevel->server, target_output, toplevel, scene_toplevels, windows);
+            for (const SnapReflow &move : snap_companion_reflow(area, windows, slot)) {
+                set_toplevel_snapped_slot(scene_toplevels[move.window_index], move.slot, target_output);
+            }
         }
-        toplevel->snap_zone = SnapZone::None;
-        apply_target_box(toplevel, toplevel->restore_box);
-        if (toplevel->type == BiomeToplevelType::Xdg) {
-            toplevel->reposition_pending_serial = wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, 0);
-        }
-        render_toplevel_decoration(toplevel);
-        return;
     }
-
-    bool was_maximized = toplevel->maximized;
-    if (toplevel->snap_zone == SnapZone::None && !was_maximized) {
-        wlr_box geo;
-        toplevel_get_geometry(toplevel, &geo);
-        toplevel->restore_box = {
-            static_cast<int>(toplevel->scene_tree->node.x) + decoration_border_width(toplevel, false),
-            static_cast<int>(toplevel->scene_tree->node.y) + decoration_titlebar_height(toplevel, false),
-            geo.width, geo.height};
-    }
-    // Un-maximize first so the target uses the normal border metrics.
-    toplevel->maximized = false;
-    wlr_box target = snap_target_box(toplevel, zone, output != nullptr ? output : toplevel_content_output(toplevel));
-    if (wlr_box_empty(&target)) {
-        toplevel->maximized = was_maximized;
-        return;
-    }
-    toplevel->snap_zone = zone;
-    apply_target_box(toplevel, target);
-    if (toplevel->type == BiomeToplevelType::Xdg) {
-        if (was_maximized) {
-            wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
-        }
-        toplevel->reposition_pending_serial =
-            wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, snap_tiled_edges(zone));
-    } else if (was_maximized) {
-        wlr_xwayland_surface_set_maximized(toplevel->xwayland_surface, false, false);
-    }
-    render_toplevel_decoration(toplevel);
-    foreign_toplevel_sync_state(toplevel);
+    set_toplevel_snapped_slot(toplevel, slot, output);
 }
 
-// Zone for the pointer position, or None. Zones are generous so the pointer
-// needn't reach the very edge (it crosses freely between outputs).
-static SnapZone snap_zone_at_point(BiomeServer *server, double lx, double ly) {
-    constexpr int kEdge = 24;
-    constexpr int kCorner = 96; // corner zone length along an edge
-    wlr_output *output = wlr_output_layout_output_at(server->output_layout, lx, ly);
+static SnapHit resolve_snap_hit(BiomeServer *server, wlr_output *output, double lx, double ly,
+        std::vector<BiomeToplevel *> *out_toplevels = nullptr) {
     if (output == nullptr) {
-        return SnapZone::None;
+        return {};
     }
-    wlr_box b;
-    wlr_output_layout_get_box(server->output_layout, output, &b);
-    bool left = lx < b.x + kEdge, right = lx >= b.x + b.width - kEdge;
-    bool top = ly < b.y + kEdge, bottom = ly >= b.y + b.height - kEdge;
-    bool near_top = ly < b.y + kCorner, near_bottom = ly >= b.y + b.height - kCorner;
-    bool near_left = lx < b.x + kCorner, near_right = lx >= b.x + b.width - kCorner;
-
-    if ((left && near_top) || (top && near_left)) return SnapZone::TopLeft;
-    if ((right && near_top) || (top && near_right)) return SnapZone::TopRight;
-    if ((left && near_bottom) || (bottom && near_left)) return SnapZone::BottomLeft;
-    if ((right && near_bottom) || (bottom && near_right)) return SnapZone::BottomRight;
-    if (top) return SnapZone::Top;
-    if (bottom) return SnapZone::BottomHalf;
-    if (left) return SnapZone::Left;
-    if (right) return SnapZone::Right;
-    return SnapZone::None;
+    wlr_box out_box = {};
+    wlr_output_layout_get_box(server->output_layout, output, &out_box);
+    wlr_box area = output_target_box(server, output);
+    std::vector<BiomeToplevel *> local_toplevels;
+    std::vector<BiomeToplevel *> &toplevels = out_toplevels != nullptr ? *out_toplevels : local_toplevels;
+    std::vector<SnapSceneWindow> windows;
+    collect_snap_scene_windows(server, output, server->grab.toplevel, toplevels, windows);
+    return snap_hit_at_point(out_box, area, windows, lx, ly);
 }
 
-static void snap_preview_show(BiomeServer *server, SnapZone zone, double lx, double ly) {
+static void snap_preview_show(BiomeServer *server, SnapTarget target, bool has_reflow, double lx, double ly) {
     wlr_output *output = wlr_output_layout_output_at(server->output_layout, lx, ly);
     if (output == nullptr) { // pointer left every output while dwelling
         return;
@@ -789,21 +793,25 @@ static void snap_preview_show(BiomeServer *server, SnapZone zone, double lx, dou
     if (wlr_box_empty(&area)) {
         return;
     }
-    wlr_box box = snap_frame_box(area, zone);
+    wlr_box box = target.maximize ? area : snap_frame_box(area, target.slot);
     server->snap.output = output;
     if (server->snap.preview == nullptr) {
         server->snap.preview = wlr_scene_buffer_create(server->layers.above, nullptr);
     }
     // Shares the Alt-Tab highlight's widget and theme rule.
     if (osd_outline_show(server, server->snap.preview, output, box)) {
-        server->snap.preview_zone = zone;
+        server->snap.preview_target = target;
+        server->snap.preview_has_reflow = has_reflow;
+        server->snap.preview_x = lx;
+        server->snap.preview_y = ly;
     }
 }
 
 static int snap_dwell_fired(void *data) {
     auto *server = static_cast<BiomeServer *>(data);
-    if (server->snap.pending != SnapZone::None) {
-        snap_preview_show(server, server->snap.pending, server->snap.pending_x, server->snap.pending_y);
+    if (server->snap.pending.active()) {
+        snap_preview_show(server, server->snap.pending, server->snap.pending_has_reflow,
+            server->snap.pending_x, server->snap.pending_y);
     }
     return 0;
 }
@@ -816,11 +824,13 @@ void snap_finish(BiomeServer *server) {
 }
 
 void snap_preview_hide(BiomeServer *server) {
-    server->snap.pending = SnapZone::None;
+    server->snap.pending = {};
+    server->snap.pending_has_reflow = false;
     if (server->snap.dwell_timer != nullptr) {
         wl_event_source_timer_update(server->snap.dwell_timer, 0);
     }
-    server->snap.preview_zone = SnapZone::None;
+    server->snap.preview_target = {};
+    server->snap.preview_has_reflow = false;
     if (server->snap.preview != nullptr) {
         wlr_scene_node_set_enabled(&server->snap.preview->node, false);
     }
@@ -829,20 +839,24 @@ void snap_preview_hide(BiomeServer *server) {
 void snap_drag_motion(BiomeServer *server, double lx, double ly) {
     constexpr int kDwellMs = 350;
     constexpr double kJitter = 6; // pointer movement that restarts the dwell
-    SnapZone zone = snap_zone_at_point(server, lx, ly);
     wlr_output *output = wlr_output_layout_output_at(server->output_layout, lx, ly);
-    if (zone == server->snap.preview_zone && zone != SnapZone::None && output == server->snap.output) {
+    SnapHit hit = resolve_snap_hit(server, output, lx, ly);
+    const bool has_reflow = !hit.reflow.empty();
+    if (hit.target == server->snap.preview_target && hit.target.active() &&
+            has_reflow == server->snap.preview_has_reflow && output == server->snap.output) {
         return;
     }
     double dx = lx - server->snap.anchor_x, dy = ly - server->snap.anchor_y;
-    if (zone == server->snap.pending && zone != SnapZone::None && dx * dx + dy * dy <= kJitter * kJitter) {
+    if (hit.target == server->snap.pending && hit.target.active() &&
+            has_reflow == server->snap.pending_has_reflow && dx * dx + dy * dy <= kJitter * kJitter) {
         return;
     }
     snap_preview_hide(server);
-    if (zone == SnapZone::None) {
+    if (!hit.target.active()) {
         return;
     }
-    server->snap.pending = zone;
+    server->snap.pending = hit.target;
+    server->snap.pending_has_reflow = has_reflow;
     server->snap.anchor_x = server->snap.pending_x = lx;
     server->snap.anchor_y = server->snap.pending_y = ly;
     if (server->snap.dwell_timer == nullptr) {
@@ -854,14 +868,31 @@ void snap_drag_motion(BiomeServer *server, double lx, double ly) {
 }
 
 void snap_drag_finish(BiomeServer *server) {
-    SnapZone zone = server->snap.preview_zone;
+    SnapTarget target = server->snap.preview_target;
+    bool has_reflow = server->snap.preview_has_reflow;
+    double px = server->snap.preview_x, py = server->snap.preview_y;
     wlr_output *output = server->snap.output;
     snap_preview_hide(server);
     BiomeToplevel *toplevel = server->grab.toplevel;
-    if (zone != SnapZone::None && toplevel != nullptr && server->grab.mode == BiomeCursorMode::Move &&
-            !server->grab.from_menu) {
-        set_toplevel_snapped(toplevel, zone, output);
+    if (!target.active() || toplevel == nullptr || server->grab.mode != BiomeCursorMode::Move ||
+            server->grab.from_menu) {
+        return;
     }
+    if (target.maximize) {
+        set_toplevel_maximized(toplevel, true, output);
+        return;
+    }
+    // Re-evaluate reflow against live toplevels so windows closed mid-dwell never dangle.
+    if (has_reflow) {
+        std::vector<BiomeToplevel *> scene_toplevels;
+        SnapHit live = resolve_snap_hit(server, output, px, py, &scene_toplevels);
+        if (live.target == target) {
+            for (const SnapReflow &move : live.reflow) {
+                set_toplevel_snapped_slot(scene_toplevels[move.window_index], move.slot, output);
+            }
+        }
+    }
+    set_toplevel_snapped_slot(toplevel, target.slot, output);
 }
 
 // Unlike maximize_box_on, the output's full box with no inset (a fullscreen
@@ -1046,7 +1077,7 @@ void toplevels_relocate_for_layout(BiomeServer *server) {
             toplevel_set_position(toplevel, content.x - left, content.y - top);
             toplevel_sync_position(toplevel, content.x, content.y);
         }
-        if (toplevel->maximized || toplevel->snap_zone != SnapZone::None) {
+        if (toplevel->maximized || toplevel->snap.active()) {
             rescue_content_box(toplevel, &toplevel->restore_box, false);
         }
         if (toplevel->fullscreen) {
@@ -1059,8 +1090,8 @@ void toplevels_relocate_for_layout(BiomeServer *server) {
             target = fullscreen_target_box(toplevel);
         } else if (toplevel->maximized) {
             target = maximize_target_box(toplevel);
-        } else if (toplevel->snap_zone != SnapZone::None) {
-            target = snap_target_box(toplevel, toplevel->snap_zone, toplevel_content_output(toplevel));
+        } else if (toplevel->snap.active()) {
+            target = snap_target_box(toplevel, toplevel->snap, toplevel_content_output(toplevel));
         }
         // Compare against the last requested size/position, not the committed one: a configure
         // still unacked (e.g. a transient usable_area dip) would otherwise make the revert a no-op.
@@ -1085,7 +1116,7 @@ void toplevels_relocate_for_layout(BiomeServer *server) {
                 } else {
                     // Re-sends the same tiled state; the configure carries the new size.
                     toplevel->reposition_pending_serial = wlr_xdg_toplevel_set_tiled(
-                        toplevel->xdg_toplevel, snap_tiled_edges(toplevel->snap_zone));
+                        toplevel->xdg_toplevel, snap_tiled_edges(toplevel->snap));
                 }
             }
             render_toplevel_decoration(toplevel);
@@ -1307,7 +1338,7 @@ void toplevel_unmap(wl_listener *listener, void *data) {
         unmanaged_update_layers(server);
     }
     toplevel->maximized = false;
-    toplevel->snap_zone = SnapZone::None;
+    toplevel->snap = {};
     toplevel->minimized = false;
     toplevel->reposition_pending = false;
     toplevel->reposition_center = false;
