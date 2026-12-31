@@ -146,6 +146,12 @@ struct BiomeGrab {
     double x = 0, y = 0;
     wlr_box geobox = {};
     uint32_t resize_edges = 0;
+    // Linked resize of snapped windows (snap_resize_begin): the lines' limits in
+    // kSnapUnits; x/y are then the cursor's offset from the lines.
+    bool snap_linked = false;
+    bool snap_moved = false;
+    int snap_x_lo = 0, snap_x_hi = 0;
+    int snap_y_lo = 0, snap_y_hi = 0;
     // Started from the window menu: no button is held, so the next press ends it.
     bool from_menu = false;
     bool swallow_release = false;

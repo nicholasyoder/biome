@@ -96,6 +96,39 @@ void row_slice_for_y(const wlr_box &area, double ly, uint8_t &row, uint8_t &row_
     }
 }
 
+// Slot edges in kSnapUnits.
+struct SlotEdges {
+    int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+};
+
+SlotEdges grid_edges(SnapSlot s) {
+    return {kSnapUnits * s.col / s.cols, kSnapUnits * (s.col + s.col_span) / s.cols,
+        kSnapUnits * s.row / s.rows, kSnapUnits * (s.row + s.row_span) / s.rows};
+}
+
+SlotEdges slot_edges(SnapSlot s) {
+    const SlotEdges grid = grid_edges(s);
+    return {s.left != 0 ? s.left : grid.x0, s.right != 0 ? s.right : grid.x1,
+        s.top != 0 ? s.top : grid.y0, s.bottom != 0 ? s.bottom : grid.y1};
+}
+
+// `s` moved to another row/column; the other axis keeps its custom edges.
+SnapSlot with_row(SnapSlot s, int row, int row_span, int rows) {
+    s.row = static_cast<uint8_t>(row);
+    s.row_span = static_cast<uint8_t>(row_span);
+    s.rows = static_cast<uint8_t>(rows);
+    s.top = s.bottom = 0;
+    return s;
+}
+
+SnapSlot with_col(SnapSlot s, int col, int col_span, int cols) {
+    s.col = static_cast<uint8_t>(col);
+    s.col_span = static_cast<uint8_t>(col_span);
+    s.cols = static_cast<uint8_t>(cols);
+    s.left = s.right = 0;
+    return s;
+}
+
 struct ActiveSnapped {
     size_t window_index = 0;
     SnapSlot slot = {};
@@ -242,39 +275,91 @@ bool build_row_groups(const std::vector<ActiveSnapped> &subset, std::vector<Band
     return !groups.empty();
 }
 
-SnapSlot make_grid_slot(int u0, int u1, int v0, int v1) {
-    if (u0 >= u1 || v0 >= v1 || u0 < 0 || u1 > kGridLcm || v0 < 0 || v1 > kGridLcm) {
-        return {};
+// Nearest 12th-grid lines for [u0, u1) in kSnapUnits; only screen edges map to 0 and 12.
+void nearest_grid_span(int u0, int u1, int &g0, int &g1) {
+    constexpr int kStep = kSnapUnits / kGridLcm;
+    g0 = u0 == 0 ? 0 : std::clamp((u0 + kStep / 2) / kStep, 1, kGridLcm - 1);
+    g1 = u1 == kSnapUnits ? kGridLcm : std::clamp((u1 + kStep / 2) / kStep, 1, kGridLcm - 1);
+    if (g1 <= g0) {
+        if (g0 + 1 < kGridLcm) {
+            g1 = g0 + 1;
+        } else {
+            g0 = g1 - 1;
+        }
     }
-    const int gx = std::gcd(u0, std::gcd(u1 - u0, kGridLcm));
-    const int gy = std::gcd(v0, std::gcd(v1 - v0, kGridLcm));
-    return {
-        static_cast<uint8_t>(u0 / gx), static_cast<uint8_t>((u1 - u0) / gx), static_cast<uint8_t>(kGridLcm / gx),
-        static_cast<uint8_t>(v0 / gy), static_cast<uint8_t>((v1 - v0) / gy), static_cast<uint8_t>(kGridLcm / gy),
-    };
 }
 
-bool slot_in_grid(SnapSlot s, int &u0, int &u1, int &v0, int &v1) {
-    if (!s.active() || kGridLcm % s.cols != 0 || kGridLcm % s.rows != 0) {
-        return false;
+SnapSlot make_grid_slot(int u0, int u1, int v0, int v1) {
+    if (u0 >= u1 || v0 >= v1 || u0 < 0 || u1 > kSnapUnits || v0 < 0 || v1 > kSnapUnits) {
+        return {};
     }
-    const int sx = kGridLcm / s.cols;
-    const int sy = kGridLcm / s.rows;
-    u0 = s.col * sx;
-    u1 = (s.col + s.col_span) * sx;
-    v0 = s.row * sy;
-    v1 = (s.row + s.row_span) * sy;
-    return true;
+    int c0 = 0, c1 = 0, r0 = 0, r1 = 0;
+    nearest_grid_span(u0, u1, c0, c1);
+    nearest_grid_span(v0, v1, r0, r1);
+    const int gx = std::gcd(c0, std::gcd(c1 - c0, kGridLcm));
+    const int gy = std::gcd(r0, std::gcd(r1 - r0, kGridLcm));
+    SnapSlot slot = with_row(with_col({}, c0 / gx, (c1 - c0) / gx, kGridLcm / gx),
+        r0 / gy, (r1 - r0) / gy, kGridLcm / gy);
+    slot = snap_slot_with_edge(slot, WLR_EDGE_LEFT, u0);
+    slot = snap_slot_with_edge(slot, WLR_EDGE_RIGHT, u1);
+    slot = snap_slot_with_edge(slot, WLR_EDGE_TOP, v0);
+    return snap_slot_with_edge(slot, WLR_EDGE_BOTTOM, v1);
+}
+
+bool has_full_width(const std::vector<ActiveSnapped> &active) {
+    return std::any_of(active.begin(), active.end(),
+        [](const ActiveSnapped &a) { return a.slot.col_span >= a.slot.cols; });
+}
+
+SnapSlot glue_slot(const wlr_box &area, const std::vector<ActiveSnapped> &active, SnapSlot slot) {
+    if (!slot.active()) {
+        return slot;
+    }
+    const bool rows_primary = has_full_width(active);
+    SnapSlot out = slot;
+    // `line`: the slot's grid line for this edge; `custom`: already positioned.
+    auto glue = [&](uint32_t edge, int line, bool custom) {
+        if (custom || line == 0 || line == kSnapUnits) {
+            return;
+        }
+        const bool x_axis = edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT;
+        const bool low_edge = edge == WLR_EDGE_LEFT || edge == WLR_EDGE_TOP;
+        const SlotEdges self = slot_edges(out);
+        int aligned = -1;
+        for (const ActiveSnapped &a : active) {
+            const SlotEdges grid = grid_edges(a.slot), cur = slot_edges(a.slot);
+            const int grid_lo = x_axis ? grid.x0 : grid.y0, grid_hi = x_axis ? grid.x1 : grid.y1;
+            const int cur_lo = x_axis ? cur.x0 : cur.y0, cur_hi = x_axis ? cur.x1 : cur.y1;
+            const bool beside = x_axis ? cur.y0 < self.y1 && cur.y1 > self.y0 : cur.x0 < self.x1 && cur.x1 > self.x0;
+            if (beside && (low_edge ? grid_hi : grid_lo) == line) {
+                out = snap_slot_with_edge(out, edge, low_edge ? cur_hi : cur_lo);
+                return;
+            }
+            if (x_axis != rows_primary) { // the whole column/row band shares this line
+                aligned = grid_lo == line ? cur_lo : grid_hi == line ? cur_hi : aligned;
+            }
+        }
+        if (aligned >= 0) {
+            out = snap_slot_with_edge(out, edge, aligned);
+        }
+    };
+    const SlotEdges grid = grid_edges(slot);
+    glue(WLR_EDGE_LEFT, grid.x0, slot.left != 0);
+    glue(WLR_EDGE_RIGHT, grid.x1, slot.right != 0);
+    glue(WLR_EDGE_TOP, grid.y0, slot.top != 0);
+    glue(WLR_EDGE_BOTTOM, grid.y1, slot.bottom != 0);
+    if (out == slot) {
+        return slot;
+    }
+    const wlr_box box = snap_frame_box(area, out);
+    return box.width >= kMinSnapResizeWidth && box.height >= kMinSnapResizeHeight ? out : slot;
 }
 
 // Clips `def` around empty `(probe_x, probe_y)` against `active` so a drag to an
 // outer edge fills the available empty grid region instead of overlapping snapped windows.
 SnapSlot clip_empty_outer_slot(const wlr_box &usable_area, const std::vector<ActiveSnapped> &active,
         OuterEdge edge, SnapSlot def, double probe_x, double probe_y) {
-    int u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-    if (!slot_in_grid(def, u0, u1, v0, v1)) {
-        return def;
-    }
+    auto [u0, u1, v0, v1] = slot_edges(def);
     const bool horiz_edge = edge == OuterEdge::Top || edge == OuterEdge::Bottom ||
         edge == OuterEdge::TopLeft || edge == OuterEdge::TopRight ||
         edge == OuterEdge::BottomLeft || edge == OuterEdge::BottomRight;
@@ -284,10 +369,7 @@ SnapSlot clip_empty_outer_slot(const wlr_box &usable_area, const std::vector<Act
     if (horiz_edge) {
         // Shrink vertically at probe_x first, then horizontally within that row band.
         for (const ActiveSnapped &a : active) {
-            int au0 = 0, au1 = 0, av0 = 0, av1 = 0;
-            if (!slot_in_grid(a.slot, au0, au1, av0, av1)) {
-                continue;
-            }
+            const auto [au0, au1, av0, av1] = slot_edges(a.slot);
             if (probe_x >= a.box.x && probe_x < a.box.x + a.box.width) {
                 if (is_top && a.box.y > probe_y) {
                     v1 = std::min(v1, av0);
@@ -297,8 +379,8 @@ SnapSlot clip_empty_outer_slot(const wlr_box &usable_area, const std::vector<Act
             }
         }
         for (const ActiveSnapped &a : active) {
-            int au0 = 0, au1 = 0, av0 = 0, av1 = 0;
-            if (!slot_in_grid(a.slot, au0, au1, av0, av1) || av1 <= v0 || av0 >= v1) {
+            const auto [au0, au1, av0, av1] = slot_edges(a.slot);
+            if (av1 <= v0 || av0 >= v1) {
                 continue;
             }
             if (a.box.x + a.box.width <= probe_x) {
@@ -310,10 +392,7 @@ SnapSlot clip_empty_outer_slot(const wlr_box &usable_area, const std::vector<Act
     } else {
         // Left/Right edge: shrink horizontally at probe_y first, then vertically.
         for (const ActiveSnapped &a : active) {
-            int au0 = 0, au1 = 0, av0 = 0, av1 = 0;
-            if (!slot_in_grid(a.slot, au0, au1, av0, av1)) {
-                continue;
-            }
+            const auto [au0, au1, av0, av1] = slot_edges(a.slot);
             if (probe_y >= a.box.y && probe_y < a.box.y + a.box.height) {
                 if (is_left && a.box.x > probe_x) {
                     u1 = std::min(u1, au0);
@@ -323,8 +402,8 @@ SnapSlot clip_empty_outer_slot(const wlr_box &usable_area, const std::vector<Act
             }
         }
         for (const ActiveSnapped &a : active) {
-            int au0 = 0, au1 = 0, av0 = 0, av1 = 0;
-            if (!slot_in_grid(a.slot, au0, au1, av0, av1) || au1 <= u0 || au0 >= u1) {
+            const auto [au0, au1, av0, av1] = slot_edges(a.slot);
+            if (au1 <= u0 || au0 >= u1) {
                 continue;
             }
             if (a.box.y + a.box.height <= probe_y) {
@@ -351,13 +430,11 @@ SnapHit make_row_insert_hit(const wlr_box &usable_area, const std::vector<BandGr
         return {};
     }
     SnapHit hit = {};
-    hit.target = {{col_template.col, col_template.col_span, col_template.cols,
-        static_cast<uint8_t>(insert_pos), 1, static_cast<uint8_t>(new_rows)}, false};
+    hit.target = {with_row(col_template, static_cast<int>(insert_pos), 1, new_rows), false};
     for (size_t g = 0; g < row_groups.size(); ++g) {
-        const uint8_t dst_row = static_cast<uint8_t>(g < insert_pos ? g : g + 1);
+        const int dst_row = static_cast<int>(g < insert_pos ? g : g + 1);
         for (const ActiveSnapped &m : row_groups[g].members) {
-            const SnapSlot next = {m.slot.col, m.slot.col_span, m.slot.cols,
-                dst_row, 1, static_cast<uint8_t>(new_rows)};
+            const SnapSlot next = with_row(m.slot, dst_row, 1, new_rows);
             if (next != m.slot) {
                 hit.reflow.push_back({m.window_index, next});
             }
@@ -369,19 +446,17 @@ SnapHit make_row_insert_hit(const wlr_box &usable_area, const std::vector<BandGr
 // Builds a reflow inserting a new column at position `insert_pos` (0..groups.size())
 // within `col_groups`, returning an inactive hit if capped.
 SnapHit make_col_insert_hit(const wlr_box &usable_area, const std::vector<BandGroup> &col_groups,
-        uint8_t target_row, uint8_t target_row_span, uint8_t target_rows, size_t insert_pos) {
+        SnapSlot row_template, size_t insert_pos) {
     const int new_cols = static_cast<int>(col_groups.size()) + 1;
     if (new_cols > kMaxSnapColumns || usable_area.width / new_cols < kMinSnapColumnWidth) {
         return {};
     }
     SnapHit hit = {};
-    hit.target = {{static_cast<uint8_t>(insert_pos), 1, static_cast<uint8_t>(new_cols),
-        target_row, target_row_span, target_rows}, false};
+    hit.target = {with_col(row_template, static_cast<int>(insert_pos), 1, new_cols), false};
     for (size_t g = 0; g < col_groups.size(); ++g) {
-        const uint8_t dst_col = static_cast<uint8_t>(g < insert_pos ? g : g + 1);
+        const int dst_col = static_cast<int>(g < insert_pos ? g : g + 1);
         for (const ActiveSnapped &m : col_groups[g].members) {
-            const SnapSlot next = {dst_col, 1, static_cast<uint8_t>(new_cols),
-                m.slot.row, m.slot.row_span, m.slot.rows};
+            const SnapSlot next = with_col(m.slot, dst_col, 1, new_cols);
             if (next != m.slot) {
                 hit.reflow.push_back({m.window_index, next});
             }
@@ -459,11 +534,143 @@ wlr_box snap_frame_box(const wlr_box &area, SnapSlot slot) {
     if (!slot.active() || wlr_box_empty(&area)) {
         return area;
     }
-    const int x0 = area.x + (area.width * slot.col) / slot.cols;
-    const int x1 = area.x + (area.width * (slot.col + slot.col_span)) / slot.cols;
-    const int y0 = area.y + (area.height * slot.row) / slot.rows;
-    const int y1 = area.y + (area.height * (slot.row + slot.row_span)) / slot.rows;
+    const SlotEdges e = slot_edges(slot);
+    auto px = [](int extent, int units) {
+        return static_cast<int>(static_cast<int64_t>(extent) * units / kSnapUnits);
+    };
+    const int x0 = area.x + px(area.width, e.x0);
+    const int x1 = area.x + px(area.width, e.x1);
+    const int y0 = area.y + px(area.height, e.y0);
+    const int y1 = area.y + px(area.height, e.y1);
     return {x0, y0, x1 - x0, y1 - y0};
+}
+
+bool snap_same_cell(SnapSlot a, SnapSlot b) {
+    a.left = a.right = a.top = a.bottom = 0;
+    b.left = b.right = b.top = b.bottom = 0;
+    return a == b;
+}
+
+SnapSlot snap_slot_with_edge(SnapSlot slot, uint32_t edge, int units) {
+    const SlotEdges grid = grid_edges(slot);
+    auto custom = [units](int line) { return static_cast<uint16_t>(units == line ? 0 : units); };
+    switch (edge) {
+    case WLR_EDGE_LEFT: slot.left = custom(grid.x0); break;
+    case WLR_EDGE_RIGHT: slot.right = custom(grid.x1); break;
+    case WLR_EDGE_TOP: slot.top = custom(grid.y0); break;
+    case WLR_EDGE_BOTTOM: slot.bottom = custom(grid.y1); break;
+    default: break;
+    }
+    return slot;
+}
+
+int snap_units_from_px(int offset, int extent) {
+    if (extent <= 0) {
+        return 0;
+    }
+    // Rounds up: snap_frame_box() rounds down.
+    return static_cast<int>((static_cast<int64_t>(std::clamp(offset, 0, extent)) * kSnapUnits + extent - 1) / extent);
+}
+
+SnapSlot snap_glue_slot(const wlr_box &usable_area, const std::vector<SnapSceneWindow> &windows, SnapSlot slot) {
+    return wlr_box_empty(&usable_area) ? slot
+        : glue_slot(usable_area, collect_active_snapped(usable_area, windows), slot);
+}
+
+SnapLine snap_shared_line(const wlr_box &usable_area, const std::vector<SnapSceneWindow> &windows,
+        size_t index, uint32_t edge) {
+    if (index >= windows.size() || !windows[index].slot.active() || wlr_box_empty(&usable_area) ||
+            (snap_tiled_edges(windows[index].slot) & edge) != 0) { // on the screen edge
+        return {};
+    }
+    const std::vector<ActiveSnapped> active = collect_active_snapped(usable_area, windows);
+    const bool x_axis = edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT;
+    const uint32_t low_edge = x_axis ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+    const uint32_t high_edge = x_axis ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
+    auto low = [x_axis](const ActiveSnapped &a) { return x_axis ? a.box.x : a.box.y; };
+    auto high = [x_axis](const ActiveSnapped &a) {
+        return x_axis ? a.box.x + a.box.width : a.box.y + a.box.height;
+    };
+    auto beside = [x_axis](const ActiveSnapped &a, const ActiveSnapped &b) {
+        return x_axis ? a.box.y < b.box.y + b.box.height && b.box.y < a.box.y + a.box.height
+                      : a.box.x < b.box.x + b.box.width && b.box.x < a.box.x + a.box.width;
+    };
+
+    std::vector<uint32_t> linked(active.size(), 0);
+    SnapLine line = {};
+    bool found = false;
+    for (size_t i = 0; i < active.size(); ++i) {
+        if (active[i].window_index == index) {
+            linked[i] = edge;
+            line.pos = edge == low_edge ? low(active[i]) : high(active[i]);
+            found = true;
+        }
+    }
+    if (!found) {
+        return {};
+    }
+    const bool whole_line = x_axis != has_full_width(active);
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (size_t i = 0; i < active.size(); ++i) {
+            const uint32_t on_line = low(active[i]) == line.pos ? low_edge
+                : high(active[i]) == line.pos ? high_edge : 0u;
+            if (linked[i] != 0 || on_line == 0) {
+                continue;
+            }
+            bool link = whole_line;
+            for (size_t j = 0; j < active.size() && !link; ++j) {
+                link = linked[j] != 0 && linked[j] != on_line && beside(active[i], active[j]);
+            }
+            if (link) {
+                linked[i] = on_line;
+                grew = true;
+            }
+        }
+    }
+
+    const int start = x_axis ? usable_area.x : usable_area.y;
+    const int extent = x_axis ? usable_area.width : usable_area.height;
+    const int min_size = x_axis ? kMinSnapResizeWidth : kMinSnapResizeHeight;
+    auto units = [&](int pos) { return snap_units_from_px(pos - start, extent); };
+    line.lo = units(start + min_size);
+    line.hi = units(start + extent - min_size);
+    int cur = 0;
+    for (size_t i = 0; i < active.size(); ++i) {
+        if (linked[i] == 0) {
+            continue;
+        }
+        const ActiveSnapped &a = active[i];
+        const SnapSceneWindow &w = windows[a.window_index];
+        const SlotEdges own = slot_edges(a.slot);
+        const int own_min = std::max(min_size, x_axis ? w.min_width : w.min_height);
+        const bool grows_up = linked[i] == high_edge;
+        if (grows_up) {
+            line.lo = std::max(line.lo, units(low(a) + own_min));
+        } else {
+            line.hi = std::min(line.hi, units(high(a) - own_min));
+        }
+        if (a.window_index == index) {
+            cur = x_axis ? (grows_up ? own.x1 : own.x0) : (grows_up ? own.y1 : own.y0);
+        }
+        // Growing into a gap stops at the next window, on exactly its edge.
+        for (size_t j = 0; j < active.size(); ++j) {
+            if (linked[j] != 0 || !beside(a, active[j])) {
+                continue;
+            }
+            const SlotEdges other = slot_edges(active[j].slot);
+            if (grows_up && low(active[j]) >= line.pos) {
+                line.hi = std::min(line.hi, x_axis ? other.x0 : other.y0);
+            } else if (!grows_up && high(active[j]) <= line.pos) {
+                line.lo = std::max(line.lo, x_axis ? other.x1 : other.y1);
+            }
+        }
+        line.links.push_back({a.window_index, linked[i]});
+    }
+    // Windows already below their minimum must not jump.
+    line.lo = std::min(line.lo, cur);
+    line.hi = std::max(line.hi, cur);
+    return line;
 }
 
 uint32_t snap_tiled_edges(SnapSlot slot) {
@@ -489,17 +696,13 @@ std::vector<SnapReflow> snap_companion_reflow(const wlr_box &usable_area,
         if (slot.rows == 2 && slot.row_span == 1 &&
                 a.slot.col == slot.col && a.slot.col_span == slot.col_span && a.slot.cols == slot.cols &&
                 a.slot.row == 0 && a.slot.row_span == a.slot.rows) {
-            SnapSlot companion = slot;
-            companion.row = static_cast<uint8_t>(1 - slot.row);
-            return {{a.window_index, companion}};
+            return {{a.window_index, with_row(a.slot, 1 - slot.row, 1, 2)}};
         }
         // Quarter splitting a full-width row of the same vertical span.
         if (slot.cols == 2 && slot.col_span == 1 &&
                 a.slot.row == slot.row && a.slot.row_span == slot.row_span && a.slot.rows == slot.rows &&
                 a.slot.col == 0 && a.slot.col_span == a.slot.cols) {
-            SnapSlot companion = slot;
-            companion.col = static_cast<uint8_t>(1 - slot.col);
-            return {{a.window_index, companion}};
+            return {{a.window_index, with_col(a.slot, 1 - slot.col, 1, 2)}};
         }
     }
     return {};
@@ -510,13 +713,7 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
     const std::vector<ActiveSnapped> active =
         wlr_box_empty(&usable_area) ? std::vector<ActiveSnapped>{} : collect_active_snapped(usable_area, windows);
 
-    bool has_full_width_row = false;
-    for (const ActiveSnapped &a : active) {
-        if (a.slot.col_span >= a.slot.cols) {
-            has_full_width_row = true;
-            break;
-        }
-    }
+    const bool has_full_width_row = has_full_width(active);
 
     if (const OuterEdge edge = outer_edge_at(output_box, lx, ly); edge != OuterEdge::None) {
         const SnapTarget def = default_outer_target(edge, !active.empty());
@@ -552,8 +749,9 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
         if (hit_win == nullptr) {
             // Empty space at this outer edge: use full default when it fits, else
             // snap to the open grid area around (probe_x, probe_y).
-            if (!overlaps_any(active, snap_frame_box(usable_area, def.slot))) {
-                return {def, {}};
+            const SnapSlot glued = glue_slot(usable_area, active, def.slot);
+            if (!overlaps_any(active, snap_frame_box(usable_area, glued))) {
+                return {{glued, false}, {}};
             }
             const SnapSlot open = clip_empty_outer_slot(usable_area, active, edge, def.slot, probe_x, probe_y);
             return {{open, false}, {}};
@@ -567,11 +765,9 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
             // Corner over a full-width row splits that row horizontally.
             if (is_corner && hit_win->slot.col == 0 && hit_win->slot.col_span == hit_win->slot.cols &&
                     hit_win->slot.row_span < hit_win->slot.rows) {
-                const uint8_t target_col = is_left ? 0 : 1;
-                const SnapSlot target = {target_col, 1, 2,
-                    hit_win->slot.row, hit_win->slot.row_span, hit_win->slot.rows};
-                const SnapSlot companion = {static_cast<uint8_t>(1 - target_col), 1, 2,
-                    hit_win->slot.row, hit_win->slot.row_span, hit_win->slot.rows};
+                const int target_col = is_left ? 0 : 1;
+                const SnapSlot target = with_col(hit_win->slot, target_col, 1, 2);
+                const SnapSlot companion = with_col(hit_win->slot, 1 - target_col, 1, 2);
                 return {{target, false}, {{hit_win->window_index, companion}}};
             }
 
@@ -601,22 +797,20 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
         // Left or Right non-corner outer edge over an occupied window: insert a
         // column at the edge (or replace its cell when capped).
         std::vector<BandGroup> col_groups;
-        uint8_t tr = 0, trs = 1, trc = 1;
+        SnapSlot row_template = {0, 1, 1, 0, 1, 1};
         bool ok = false;
         if (has_full_width_row) {
             std::vector<ActiveSnapped> bucket;
             ok = collect_same_y_bucket(active, probe_y, bucket) && build_column_groups(bucket, col_groups);
             if (ok) {
-                tr = bucket.front().slot.row;
-                trs = bucket.front().slot.row_span;
-                trc = bucket.front().slot.rows;
+                row_template = bucket.front().slot;
             }
         } else {
             ok = build_column_groups(active, col_groups);
         }
         if (ok) {
             const size_t insert_pos = is_left ? 0 : col_groups.size();
-            if (SnapHit ins = make_col_insert_hit(usable_area, col_groups, tr, trs, trc, insert_pos);
+            if (SnapHit ins = make_col_insert_hit(usable_area, col_groups, row_template, insert_pos);
                     ins.target.active()) {
                 return ins;
             }
@@ -654,8 +848,8 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                 if (dy <= kSeam && !occluded_at(windows, g.max_window_index(), lx, ly)) {
                     bool filled = false;
                     if (g.idx > 0) {
-                        const SnapSlot fill = {col_template.col, col_template.col_span, col_template.cols,
-                            static_cast<uint8_t>(g.idx - 1), 1, g.count};
+                        const SnapSlot fill = glue_slot(usable_area, active,
+                            with_row(col_template, g.idx - 1, 1, g.count));
                         const wlr_box fb = snap_frame_box(usable_area, fill);
                         if (fb.y >= prev_bottom && fb.y + fb.height <= g.p0 && !overlaps_any(active, fb)) {
                             consider(dy, {{fill, false}, {}});
@@ -682,8 +876,8 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                     if (g.p1 < next_top) {
                         bool filled = false;
                         if (!occluded_at(windows, g.max_window_index(), lx, ly) && g.idx + g.span < g.count) {
-                            const SnapSlot fill = {col_template.col, col_template.col_span, col_template.cols,
-                                static_cast<uint8_t>(g.idx + g.span), 1, g.count};
+                            const SnapSlot fill = glue_slot(usable_area, active,
+                                with_row(col_template, g.idx + g.span, 1, g.count));
                             const wlr_box fb = snap_frame_box(usable_area, fill);
                             if (fb.y >= g.p1 && fb.y + fb.height <= next_top && !overlaps_any(active, fb)) {
                                 consider(dy, {{fill, false}, {}});
@@ -714,13 +908,11 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
     };
 
     auto check_vertical_seams = [&](const std::vector<BandGroup> &col_groups, const SnapSlot *row_override) {
-        uint8_t target_row = 0, target_row_span = 1, target_rows = 1;
+        SnapSlot row_template = {0, 1, 1, 0, 1, 1};
         if (row_override != nullptr) {
-            target_row = row_override->row;
-            target_row_span = row_override->row_span;
-            target_rows = row_override->rows;
+            row_template = *row_override;
         } else {
-            row_slice_for_y(usable_area, ly, target_row, target_row_span, target_rows);
+            row_slice_for_y(usable_area, ly, row_template.row, row_template.row_span, row_template.rows);
         }
 
         for (size_t i = 0; i < col_groups.size(); ++i) {
@@ -733,8 +925,8 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                 if (dx <= kSeam && !occluded_at(windows, g.max_window_index(), lx, ly)) {
                     bool filled = false;
                     if (g.idx > 0) {
-                        const SnapSlot fill = {static_cast<uint8_t>(g.idx - 1), 1, g.count,
-                            target_row, target_row_span, target_rows};
+                        const SnapSlot fill = glue_slot(usable_area, active,
+                            with_col(row_template, g.idx - 1, 1, g.count));
                         const wlr_box fb = snap_frame_box(usable_area, fill);
                         if (fb.x >= prev_right && fb.x + fb.width <= g.p0 && !overlaps_any(active, fb)) {
                             consider(dx, {{fill, false}, {}});
@@ -745,7 +937,7 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                         const size_t occ = std::max(col_groups[i - 1].max_window_index(), g.max_window_index());
                         if (!occluded_at(windows, occ, lx, ly)) {
                             if (SnapHit hit = make_col_insert_hit(
-                                    usable_area, col_groups, target_row, target_row_span, target_rows, i);
+                                    usable_area, col_groups, row_template, i);
                                     hit.target.active()) {
                                 consider(dx, std::move(hit));
                             }
@@ -762,8 +954,8 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                     if (g.p1 < next_left) {
                         bool filled = false;
                         if (!occluded_at(windows, g.max_window_index(), lx, ly) && g.idx + g.span < g.count) {
-                            const SnapSlot fill = {static_cast<uint8_t>(g.idx + g.span), 1, g.count,
-                                target_row, target_row_span, target_rows};
+                            const SnapSlot fill = glue_slot(usable_area, active,
+                                with_col(row_template, g.idx + g.span, 1, g.count));
                             const wlr_box fb = snap_frame_box(usable_area, fill);
                             if (fb.x >= g.p1 && fb.x + fb.width <= next_left && !overlaps_any(active, fb)) {
                                 consider(dx, {{fill, false}, {}});
@@ -774,7 +966,7 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                             const size_t occ = std::max(g.max_window_index(), col_groups[i + 1].max_window_index());
                             if (!occluded_at(windows, occ, lx, ly)) {
                                 if (SnapHit hit = make_col_insert_hit(
-                                        usable_area, col_groups, target_row, target_row_span, target_rows, i + 1);
+                                        usable_area, col_groups, row_template, i + 1);
                                         hit.target.active()) {
                                     consider(dx, std::move(hit));
                                 }
@@ -784,7 +976,7 @@ SnapHit snap_hit_at_point(const wlr_box &output_box, const wlr_box &usable_area,
                         const size_t occ = std::max(g.max_window_index(), col_groups[i + 1].max_window_index());
                         if (!occluded_at(windows, occ, lx, ly)) {
                             if (SnapHit hit = make_col_insert_hit(
-                                    usable_area, col_groups, target_row, target_row_span, target_rows, i + 1);
+                                    usable_area, col_groups, row_template, i + 1);
                                     hit.target.active()) {
                                 consider(dx, std::move(hit));
                             }

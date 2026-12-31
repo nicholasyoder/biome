@@ -48,6 +48,8 @@ struct BiomeToplevel {
     // Snapped to a column/row slot on its output (set_toplevel_snapped).
     // Shares restore_box with maximize; never active together with maximized.
     SnapSlot snap = {};
+    // WLR_EDGE_* edges following the linked resize in progress (snap_resize_begin).
+    uint32_t snap_linked_edges = 0;
 
     // Independent of maximized, which survives a fullscreen round trip. While
     // set, scene_tree is in layers.fullscreen until another window on its
@@ -310,6 +312,15 @@ void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *ou
 
 // Snaps to an arbitrary grid slot (empty slot restores).
 void set_toplevel_snapped_slot(BiomeToplevel *toplevel, SnapSlot slot, wlr_output *output = nullptr);
+
+// Starts resizing a snapped window along with the neighbors sharing its edges.
+// Drops screen edges from *edges; false if none is left to drag.
+bool snap_resize_begin(BiomeToplevel *toplevel, uint32_t *edges);
+void snap_resize_motion(BiomeServer *server);
+// Settles every linked window. Called by reset_cursor_mode.
+void snap_resize_finish(BiomeServer *server);
+// xdg commit during a linked resize: moves the window to match its new buffer.
+void snap_resize_commit(BiomeToplevel *toplevel);
 
 // Drops the snapped state without moving or resizing (the user is resizing it).
 void toplevel_clear_snap(BiomeToplevel *toplevel);

@@ -674,6 +674,7 @@ void set_toplevel_snapped_slot(BiomeToplevel *toplevel, SnapSlot slot, wlr_outpu
     if (toplevel->fullscreen) {
         return;
     }
+    toplevel->snap_linked_edges = 0;
     if (!slot.active()) {
         if (!toplevel->snap.active()) {
             return;
@@ -718,6 +719,19 @@ void set_toplevel_snapped_slot(BiomeToplevel *toplevel, SnapSlot slot, wlr_outpu
     foreign_toplevel_sync_state(toplevel);
 }
 
+static void toplevel_min_frame_size(BiomeToplevel *toplevel, int *width, int *height) {
+    if (toplevel->type == BiomeToplevelType::Xdg) {
+        *width = toplevel->xdg_toplevel->current.min_width;
+        *height = toplevel->xdg_toplevel->current.min_height;
+    } else if (const xcb_size_hints_t *hints = toplevel->xwayland_surface->size_hints;
+            hints != nullptr && (hints->flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE)) {
+        *width = hints->min_width;
+        *height = hints->min_height;
+    }
+    *width += decoration_border_width(toplevel, false) + decoration_border_right_width(toplevel, false);
+    *height += decoration_titlebar_height(toplevel, false) + decoration_border_bottom_height(toplevel, false);
+}
+
 // Collects visible non-dragged toplevels on `output` in front-to-back scene order.
 static void collect_snap_scene_windows(BiomeServer *server, wlr_output *output, BiomeToplevel *exclude,
         std::vector<BiomeToplevel *> &out_toplevels, std::vector<SnapSceneWindow> &out_windows) {
@@ -738,7 +752,9 @@ static void collect_snap_scene_windows(BiomeServer *server, wlr_output *output, 
             wlr_box frame = {};
             toplevel_get_frame_box(t, &frame);
             out_toplevels.push_back(t);
-            out_windows.push_back({t->maximized, t->snap, frame});
+            int min_width = 0, min_height = 0;
+            toplevel_min_frame_size(t, &min_width, &min_height);
+            out_windows.push_back({t->maximized, t->snap, frame, min_width, min_height});
         }
     };
     visit_tree(server->layers.above);
@@ -753,7 +769,7 @@ void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *ou
         set_toplevel_maximized(toplevel, true, output);
         return;
     }
-    const SnapSlot slot = snap_slot_for_zone(zone);
+    SnapSlot slot = snap_slot_for_zone(zone);
     if (slot.active()) {
         wlr_output *target_output = output != nullptr ? output : toplevel_content_output(toplevel);
         wlr_box area = output_target_box(toplevel->server, target_output);
@@ -761,12 +777,159 @@ void set_toplevel_snapped(BiomeToplevel *toplevel, SnapZone zone, wlr_output *ou
             std::vector<BiomeToplevel *> scene_toplevels;
             std::vector<SnapSceneWindow> windows;
             collect_snap_scene_windows(toplevel->server, target_output, toplevel, scene_toplevels, windows);
+            slot = snap_glue_slot(area, windows, slot);
             for (const SnapReflow &move : snap_companion_reflow(area, windows, slot)) {
                 set_toplevel_snapped_slot(scene_toplevels[move.window_index], move.slot, target_output);
             }
         }
     }
     set_toplevel_snapped_slot(toplevel, slot, output);
+}
+
+bool snap_resize_begin(BiomeToplevel *toplevel, uint32_t *edges) {
+    BiomeServer *server = toplevel->server;
+    if (!toplevel->snap.active()) {
+        return false;
+    }
+    wlr_output *output = toplevel_content_output(toplevel);
+    const wlr_box area = output_target_box(server, output);
+    // In front even if another window covers it, so it always takes part.
+    std::vector<BiomeToplevel *> toplevels = {toplevel};
+    std::vector<SnapSceneWindow> windows(1);
+    windows[0].slot = toplevel->snap;
+    toplevel_min_frame_size(toplevel, &windows[0].min_width, &windows[0].min_height);
+    collect_snap_scene_windows(server, output, toplevel, toplevels, windows);
+
+    uint32_t dragged = 0;
+    for (uint32_t edge : {WLR_EDGE_LEFT, WLR_EDGE_RIGHT, WLR_EDGE_TOP, WLR_EDGE_BOTTOM}) {
+        if (!(*edges & edge)) {
+            continue;
+        }
+        const SnapLine line = snap_shared_line(area, windows, 0, edge);
+        if (line.links.empty()) {
+            continue;
+        }
+        dragged |= edge;
+        for (const SnapLink &link : line.links) {
+            toplevels[link.window_index]->snap_linked_edges |= link.edge;
+        }
+        if (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) {
+            server->grab.x = server->cursor->x - line.pos;
+            server->grab.snap_x_lo = line.lo;
+            server->grab.snap_x_hi = line.hi;
+        } else {
+            server->grab.y = server->cursor->y - line.pos;
+            server->grab.snap_y_lo = line.lo;
+            server->grab.snap_y_hi = line.hi;
+        }
+    }
+    if (dragged == 0) {
+        return false;
+    }
+    *edges = dragged;
+    server->grab.snap_linked = true;
+    server->grab.snap_moved = false;
+    return true;
+}
+
+static bool snap_resize_eligible(const BiomeToplevel *toplevel) {
+    return toplevel->placed && toplevel->snap.active() && !toplevel->fullscreen && !toplevel->minimized;
+}
+
+void snap_resize_motion(BiomeServer *server) {
+    BiomeGrab &grab = server->grab;
+    if (grab.toplevel->snap_linked_edges == 0 || !snap_resize_eligible(grab.toplevel)) {
+        reset_cursor_mode(server); // re-snapped, maximized, ... mid-drag
+        return;
+    }
+    wlr_output *output = toplevel_content_output(grab.toplevel);
+    const wlr_box area = output_target_box(server, output);
+    if (wlr_box_empty(&area)) {
+        return;
+    }
+    const int x = std::clamp(snap_units_from_px(static_cast<int>(server->cursor->x - grab.x) - area.x, area.width),
+        grab.snap_x_lo, grab.snap_x_hi);
+    const int y = std::clamp(snap_units_from_px(static_cast<int>(server->cursor->y - grab.y) - area.y, area.height),
+        grab.snap_y_lo, grab.snap_y_hi);
+    BiomeToplevel *t;
+    wl_list_for_each(t, &server->toplevels, link) {
+        if (t->snap_linked_edges == 0) {
+            continue;
+        }
+        if (!snap_resize_eligible(t)) {
+            t->snap_linked_edges = 0;
+            continue;
+        }
+        SnapSlot next = t->snap;
+        for (uint32_t edge : {WLR_EDGE_LEFT, WLR_EDGE_RIGHT, WLR_EDGE_TOP, WLR_EDGE_BOTTOM}) {
+            if (t->snap_linked_edges & edge) {
+                next = snap_slot_with_edge(next, edge, edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT) ? x : y);
+            }
+        }
+        if (next == t->snap) {
+            continue;
+        }
+        const wlr_box target = snap_target_box(t, next, output);
+        if (wlr_box_empty(&target)) {
+            continue;
+        }
+        t->snap = next;
+        grab.snap_moved = true;
+        if (t->type == BiomeToplevelType::Xdg) {
+            // Not apply_target_box: a slow client would never ack the newest
+            // serial mid-drag. snap_resize_commit positions it instead.
+            t->reposition_pending = false;
+            t->reposition_center = false;
+            toplevel_set_size(t, target.x, target.y, target.width, target.height);
+        } else {
+            apply_target_box(t, target);
+            render_toplevel_decoration(t);
+        }
+    }
+}
+
+void snap_resize_commit(BiomeToplevel *toplevel) {
+    if (toplevel->reposition_pending || !toplevel->server->grab.snap_moved || !snap_resize_eligible(toplevel)) {
+        return;
+    }
+    const wlr_box target = snap_target_box(toplevel, toplevel->snap, toplevel_content_output(toplevel));
+    if (wlr_box_empty(&target)) {
+        return;
+    }
+    // The buffer may lag the target: keep the edge that isn't dragged in place.
+    wlr_box geo;
+    toplevel_get_geometry(toplevel, &geo);
+    const int x = toplevel->snap_linked_edges & WLR_EDGE_LEFT ? target.x + target.width - geo.width : target.x;
+    const int y = toplevel->snap_linked_edges & WLR_EDGE_TOP ? target.y + target.height - geo.height : target.y;
+    toplevel_set_position(toplevel, x - decoration_border_width(toplevel, false),
+        y - decoration_titlebar_height(toplevel, false));
+}
+
+void snap_resize_finish(BiomeServer *server) {
+    if (!server->grab.snap_linked) {
+        return;
+    }
+    server->grab.snap_linked = false;
+    BiomeToplevel *t;
+    wl_list_for_each(t, &server->toplevels, link) {
+        if (t->snap_linked_edges == 0) {
+            continue;
+        }
+        t->snap_linked_edges = 0;
+        if (!server->grab.snap_moved || !snap_resize_eligible(t)) {
+            continue;
+        }
+        const wlr_box target = snap_target_box(t, t->snap, toplevel_content_output(t));
+        if (wlr_box_empty(&target)) {
+            continue;
+        }
+        apply_target_box(t, target);
+        if (t->type == BiomeToplevelType::Xdg) {
+            t->reposition_pending_serial =
+                wlr_xdg_toplevel_set_tiled(t->xdg_toplevel, snap_tiled_edges(t->snap));
+        }
+        render_toplevel_decoration(t);
+    }
 }
 
 static SnapHit resolve_snap_hit(BiomeServer *server, wlr_output *output, double lx, double ly,
@@ -1339,6 +1502,7 @@ void toplevel_unmap(wl_listener *listener, void *data) {
     }
     toplevel->maximized = false;
     toplevel->snap = {};
+    toplevel->snap_linked_edges = 0;
     toplevel->minimized = false;
     toplevel->reposition_pending = false;
     toplevel->reposition_center = false;
@@ -1360,6 +1524,7 @@ void toplevel_unmap(wl_listener *listener, void *data) {
 
 void toplevel_forget(BiomeToplevel *toplevel) {
     BiomeServer *server = toplevel->server;
+    toplevel->snap_linked_edges = 0; // it may no longer be configured
     if (toplevel == server->grab.toplevel) {
         reset_cursor_mode(server);
     }

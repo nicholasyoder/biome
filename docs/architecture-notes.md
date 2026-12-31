@@ -1162,3 +1162,17 @@ output-relocation path (`x = area.x + area.width * col / cols`, same for `y`).
   (`snap-left-third`, `snap-center-third`, `snap-right-third`,
   `snap-left-two-thirds`, `snap-right-two-thirds`) are exposed through `biome.json`;
   the maximize-button snap menu stays halves and quarters only.
+- **Linked resizing.** A resize of a snapped window's interior edge drags the
+  whole line under it (`snap_shared_line()`): every window on a column divider,
+  or, for row dividers inside a column, only the windows touching along it (the
+  axes swap once a full-width row exists). Only screen edges dragged: the window
+  detaches as before. Windows stay in their grid cell; moved edges are stored in
+  `SnapSlot` as positions in 1/60000 of the area, so linked windows share the
+  exact same value and stay gap-free on any output size.
+- **Unequal layouts.** Snapping into a cell adopts the moved lines of its
+  neighbors (`glue_slot()`), so new windows fill what is left. Inserting a
+  column or row evens out that axis and keeps the other.
+- **Positioning mid-drag.** Linked xdg windows are placed on each commit from the
+  size they drew (`snap_resize_commit()`); waiting for the newest serial would
+  freeze slow clients. The final layout goes through `reposition_pending`.
+  Membership is a per-window edge mask, so there are no pointers to dangle.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Test client for run.sh. Prints progress lines to stdout for the driver.
-//   win <title> [remap|ssd|inhibit|dialog]  map an xdg toplevel (unmap/remap, SSD,
+//   win <title> [remap|ssd|inhibit|dialog|resizable]  map an xdg toplevel (unmap/remap, SSD,
 //                         inhibit compositor shortcuts; SIGUSR1 drops inhibitor; or
 //                         add a child window "<title>-dialog")
 //   tablet-win <title> [move]  win that binds tablet-v2 and logs its events; "move"
@@ -25,6 +25,7 @@
 //        a chord via virtual-keyboard-unstable-v1
 //   super-drag <left|right>  move the pointer 100,50 with Super and that button held
 //   snap-drag <x0> <y0> <x1> <y1> [dwell_ms]  Super+left drag from (x0,y0) to (x1,y1) on a 1280x720 output
+//   resize-drag <x0> <y0> <x1> <y1> [hold_ms]  same with Super+right (resizes the quadrant's corner)
 //   vptr [output] [hold|press-hold]  send pointer events via wlr-virtual-pointer-unstable-v1
 //   dc-watch              watch clipboard & primary via ext-data-control-v1
 //   dc-set clipboard|primary <text|clear>  set or clear selection via ext-data-control-v1
@@ -626,14 +627,28 @@ static void wm_ping(void *d, struct xdg_wm_base *w, uint32_t serial) {
 static const struct xdg_wm_base_listener wm_listener = {wm_ping};
 
 static int configured;
+static int win_resizable; // redraw at each configured size
+static int configured_w, configured_h;
 static void xdg_configure(void *d, struct xdg_surface *s, uint32_t serial) {
     (void)d;
     xdg_surface_ack_configure(s, serial);
+    if (win_resizable && configured) {
+        static struct wl_buffer *buffer;
+        struct wl_buffer *old = buffer;
+        if (configured_w > 0 && configured_h > 0) {
+            buffer = make_buffer(configured_w, configured_h, 0xff40a040);
+            wl_surface_attach(window_surface, buffer, 0, 0);
+            if (old) wl_buffer_destroy(old);
+        }
+        wl_surface_commit(window_surface);
+    }
     configured = 1;
 }
 static const struct xdg_surface_listener xdg_surface_listener = {xdg_configure};
 static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *st) {
     (void)d; (void)t; (void)st;
+    configured_w = w;
+    configured_h = h;
     say("toplevel-size %dx%d", w, h);
 }
 static void tl_close(void *d, struct xdg_toplevel *t) {
@@ -1480,7 +1495,7 @@ static int run_super_drag(const char *which) {
     return 0;
 }
 
-static int run_snap_drag(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int dwell_ms) {
+static int run_snap_drag(uint32_t button, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int dwell_ms) {
     if (!vk_manager || !vp_manager || !seat) {
         fprintf(stderr, "virtual input globals missing\n");
         return 1;
@@ -1491,7 +1506,7 @@ static int run_snap_drag(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int
     zwlr_virtual_pointer_v1_frame(vp);
     zwp_virtual_keyboard_v1_key(vk, 1, 125, WL_KEYBOARD_KEY_STATE_PRESSED);
     zwp_virtual_keyboard_v1_modifiers(vk, 64, 0, 0, 0);
-    zwlr_virtual_pointer_v1_button(vp, 2, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_button(vp, 2, button, WL_POINTER_BUTTON_STATE_PRESSED);
     zwlr_virtual_pointer_v1_frame(vp);
     zwlr_virtual_pointer_v1_motion_absolute(vp, 3, x1, y1, 1280, 720);
     zwlr_virtual_pointer_v1_frame(vp);
@@ -1499,7 +1514,7 @@ static int run_snap_drag(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int
     if (dwell_ms > 0) {
         usleep((useconds_t)dwell_ms * 1000);
     }
-    zwlr_virtual_pointer_v1_button(vp, 4, 272 /* BTN_LEFT */, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_button(vp, 4, button, WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(vp);
     zwp_virtual_keyboard_v1_key(vk, 5, 125, WL_KEYBOARD_KEY_STATE_RELEASED);
     zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
@@ -2688,12 +2703,13 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "super-drag")) {
         return run_super_drag(argc > 2 ? argv[2] : "left");
     }
-    if (!strcmp(mode, "snap-drag")) {
+    if (!strcmp(mode, "snap-drag") || !strcmp(mode, "resize-drag")) {
         if (argc < 6) {
-            fprintf(stderr, "snap-drag needs x0 y0 x1 y1 [dwell_ms]\n");
+            fprintf(stderr, "snap-drag/resize-drag need x0 y0 x1 y1 [dwell_ms]\n");
             return 2;
         }
-        return run_snap_drag((uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]),
+        const uint32_t button = strcmp(mode, "resize-drag") ? 272 /* BTN_LEFT */ : 273 /* BTN_RIGHT */;
+        return run_snap_drag(button, (uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]),
             (uint32_t)atoi(argv[4]), (uint32_t)atoi(argv[5]),
             argc > 6 ? atoi(argv[6]) : 450);
     }
@@ -2736,6 +2752,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(mode, "ime")) {
         setup_ime(argc > 2 ? atoi(argv[2]) : 60);
     } else if (!strcmp(mode, "win")) {
+        win_resizable = argc > 3 && !strcmp(argv[3], "resizable");
         run_window(argc > 2 ? argv[2] : "test-win", argc > 3 && !strcmp(argv[3], "remap"),
                    argc > 3 && !strcmp(argv[3], "ssd"), argc > 3 && !strcmp(argv[3], "inhibit"));
         if (argc > 3 && !strcmp(argv[3], "dialog")) {

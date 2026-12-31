@@ -446,6 +446,91 @@ void test_gap_mixed_occlusion_and_panels() {
         "center third respects usable area");
 }
 
+// `slot` with `edge` at `px` from the area's origin.
+SnapSlot moved(const wlr_box &area, SnapSlot slot, uint32_t edge, int px) {
+    const bool x = edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT;
+    return snap_slot_with_edge(slot, edge, snap_units_from_px(px, x ? area.width : area.height));
+}
+
+void test_custom_edges_and_glue() {
+    for (const wlr_box area : {wlr_box{10, 32, 1366, 737}, wlr_box{0, 0, 7680, 4320}}) {
+        bool exact = true;
+        for (int px = 1; px < area.width; ++px) {
+            const wlr_box l = snap_frame_box(area, moved(area, snap_slot_for_zone(SnapZone::Left), WLR_EDGE_RIGHT, px));
+            const wlr_box r = snap_frame_box(area, moved(area, snap_slot_for_zone(SnapZone::Right), WLR_EDGE_LEFT, px));
+            exact = exact && l.width == px && r.x == area.x + px && r.x + r.width == area.x + area.width;
+        }
+        expect(exact, "custom edges are pixel exact");
+    }
+
+    const wlr_box out = {0, 0, 1280, 720};
+    const SnapSlot left = snap_slot_for_zone(SnapZone::Left), right = snap_slot_for_zone(SnapZone::Right);
+    expect(moved(out, moved(out, left, WLR_EDGE_RIGHT, 800), WLR_EDGE_RIGHT, 640) == left, "back on the grid line");
+    expect(snap_same_cell(moved(out, left, WLR_EDGE_RIGHT, 800), left), "resized slot is still the same cell");
+
+    for (int width : {500, 800}) {
+        const std::vector<SnapSceneWindow> one = {snapped_win(out, moved(out, left, WLR_EDGE_RIGHT, width))};
+        const wlr_box rest = {width, 0, 1280 - width, 720};
+        expect(box_eq(snap_frame_box(out, snap_glue_slot(out, one, right)), rest), "hotkey fills the remaining width");
+        expect(box_eq(snap_frame_box(out, snap_hit_at_point(out, out, one, 1275, 360).target.slot), rest),
+            "outer edge fills the remaining width");
+        expect(box_eq(snap_frame_box(out, snap_hit_at_point(out, out, one, width, 360).target.slot), rest),
+            "seam fills the remaining width");
+        expect(box_eq(snap_frame_box(out, snap_hit_at_point(out, out, one, 1000, 715).target.slot),
+            {width, 360, 1280 - width, 360}), "bottom edge fills the remaining width");
+    }
+    const std::vector<SnapSceneWindow> wide = {snapped_win(out, moved(out, left, WLR_EDGE_RIGHT, 1200))};
+    expect(snap_glue_slot(out, wide, right) == right, "too little room left: no glue");
+
+    // Splitting a resized column keeps its width; a third column evens them out.
+    const SnapSlot l800 = moved(out, left, WLR_EDGE_RIGHT, 800), r800 = moved(out, right, WLR_EDGE_LEFT, 800);
+    const std::vector<SnapSceneWindow> two = {snapped_win(out, l800), snapped_win(out, r800)};
+    const SnapHit split = snap_hit_at_point(out, out, two, 400, 715);
+    expect(box_eq(snap_frame_box(out, split.target.slot), {0, 360, 800, 360}) && split.reflow.size() == 1 &&
+        box_eq(snap_frame_box(out, split.reflow[0].slot), {0, 0, 800, 360}), "row split keeps the column width");
+    const SnapSlot tl = snap_glue_slot(out, two, snap_slot_for_zone(SnapZone::TopLeft));
+    const auto comp = snap_companion_reflow(out, two, tl);
+    expect(box_eq(snap_frame_box(out, tl), {0, 0, 800, 360}) && comp.size() == 1 &&
+        box_eq(snap_frame_box(out, comp[0].slot), {0, 360, 800, 360}), "companion keeps the column width");
+    const SnapHit third = snap_hit_at_point(out, out, two, 800, 360);
+    expect(third.target.slot == (SnapSlot{1, 1, 3, 0, 1, 1}) && third.reflow.size() == 2 &&
+        third.reflow[0].slot == (SnapSlot{0, 1, 3, 0, 1, 1}), "column insert resets to equal widths");
+}
+
+void test_shared_lines() {
+    const wlr_box out = {0, 0, 1280, 720};
+    auto win = [&](SnapZone zone) { return snapped_win(out, snap_slot_for_zone(zone)); };
+    const auto units = [](int px, int extent) { return snap_units_from_px(px, extent); };
+
+    const std::vector<SnapSceneWindow> grid = {
+        win(SnapZone::TopLeft), win(SnapZone::TopRight), win(SnapZone::BottomLeft), win(SnapZone::BottomRight)};
+    const SnapLine column = snap_shared_line(out, grid, 0, WLR_EDGE_RIGHT);
+    expect(column.links.size() == 4 && column.pos == 640, "column divider moves both rows");
+    expect(column.lo == units(160, 1280) && column.hi == units(1120, 1280), "divider stops at minimum widths");
+    const SnapLine row = snap_shared_line(out, grid, 0, WLR_EDGE_BOTTOM);
+    expect(row.links.size() == 2 && row.links[1].window_index == 2 && row.links[1].edge == WLR_EDGE_TOP,
+        "row divider stays in its column");
+    expect(snap_shared_line(out, grid, 0, WLR_EDGE_LEFT).links.empty(), "screen edge is not a divider");
+
+    const std::vector<SnapSceneWindow> bands = {
+        win(SnapZone::TopHalf), win(SnapZone::BottomLeft), win(SnapZone::BottomRight)};
+    expect(snap_shared_line(out, bands, 1, WLR_EDGE_TOP).links.size() == 3, "row band divider moves the whole band");
+    expect(snap_shared_line(out, bands, 1, WLR_EDGE_RIGHT).links.size() == 2, "column divider inside a row band");
+
+    std::vector<SnapSceneWindow> mins = {win(SnapZone::Left), win(SnapZone::Right)};
+    mins[1].min_width = 500;
+    expect(snap_shared_line(out, mins, 0, WLR_EDGE_RIGHT).hi == units(780, 1280), "neighbor's minimum width");
+    mins[1].min_width = 700;
+    expect(snap_shared_line(out, mins, 0, WLR_EDGE_RIGHT).hi == units(640, 1280), "no jump when already too small");
+
+    const std::vector<SnapSceneWindow> hole = {win(SnapZone::LeftThird), win(SnapZone::RightThird)};
+    const SnapLine gap = snap_shared_line(out, hole, 0, WLR_EDGE_RIGHT);
+    expect(gap.links.size() == 1 && gap.hi == 40000, "growing into a gap stops on the next window's edge");
+
+    const std::vector<SnapSceneWindow> floating = {{false, {}, {0, 0, 400, 300}}, win(SnapZone::Right)};
+    expect(snap_shared_line(out, floating, 0, WLR_EDGE_RIGHT).links.empty(), "floating window has no shared line");
+}
+
 } // namespace
 
 int main() {
@@ -456,5 +541,7 @@ int main() {
     test_reflow_columns_two_to_three_to_four_and_cap();
     test_reflow_rows_and_mixed_2d();
     test_gap_mixed_occlusion_and_panels();
+    test_custom_edges_and_glue();
+    test_shared_lines();
     return failures == 0 ? 0 : 1;
 }
