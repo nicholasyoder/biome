@@ -143,6 +143,7 @@ static void cursor_shape_manager_request_set_shape(wl_listener *listener, void *
 
 void reset_cursor_mode(BiomeServer *server) {
     BiomeToplevel *released = server->grab.toplevel;
+    snap_resize_finish(server);
     server->grab.mode = BiomeCursorMode::Passthrough;
     server->grab.toplevel = nullptr;
     server->grab.from_menu = false;
@@ -191,9 +192,14 @@ void begin_interactive(BiomeToplevel *toplevel, BiomeCursorMode mode, uint32_t e
             return;
         }
     }
+    snap_resize_finish(server); // a client may request a grab during another
     server->grab.toplevel = toplevel;
     server->grab.mode = mode;
     if (mode == BiomeCursorMode::Resize) {
+        if (snap_resize_begin(toplevel, &edges)) {
+            server->grab.resize_edges = edges;
+            return;
+        }
         toplevel_clear_snap(toplevel);
     }
 
@@ -287,6 +293,10 @@ static void process_cursor_move(BiomeServer *server, uint32_t time) {
 
 static void process_cursor_resize(BiomeServer *server, uint32_t time) {
     (void)time;
+    if (server->grab.snap_linked) {
+        snap_resize_motion(server);
+        return;
+    }
     BiomeToplevel *toplevel = server->grab.toplevel;
     double border_x = server->cursor->x - server->grab.x;
     double border_y = server->cursor->y - server->grab.y;
@@ -588,7 +598,10 @@ bool cursor_begin_super_drag(BiomeServer *server, uint32_t button) {
         const bool top = ly < frame.y + frame.height / 2.0;
         begin_interactive(toplevel, BiomeCursorMode::Resize,
             (left ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) | (top ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM), false);
-        cursor_set_xcursor(server, left == top ? "nwse-resize" : "nesw-resize");
+        const uint32_t edges = server->grab.resize_edges; // a snapped window may drag only one
+        cursor_set_xcursor(server, !(edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) ? "ew-resize"
+            : !(edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) ? "ns-resize"
+            : left == top ? "nwse-resize" : "nesw-resize");
     }
     return true;
 }

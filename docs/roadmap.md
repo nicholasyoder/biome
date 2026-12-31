@@ -41,10 +41,7 @@ session logs or design discussion.
 
 ## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
 
-- **Linked resizing for snapped windows.** Keep shared edges of snapped windows
-  glued together when resizing one of them so adjacent columns or rows resize to
-  fill the gap instead of detaching from the snap layout, allowing unequal
-  column widths and row heights.
+Nothing left; release pending.
 
 ## 0.10.0 — touchpad gestures (with Forest 0.18.0)
 

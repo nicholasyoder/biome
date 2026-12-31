@@ -87,7 +87,9 @@ static void xdg_toplevel_commit(wl_listener *listener, void *data) {
     // cursor.cpp's process_cursor_resize for why the eager position update
     // was removed for xdg-shell toplevels.
     BiomeServer *server = toplevel->server;
-    if (server->grab.mode == BiomeCursorMode::Resize && server->grab.toplevel == toplevel &&
+    if (toplevel->snap_linked_edges != 0) {
+        snap_resize_commit(toplevel);
+    } else if (server->grab.mode == BiomeCursorMode::Resize && server->grab.toplevel == toplevel &&
             (server->grab.resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP))) {
         wlr_box geo;
         toplevel_get_geometry(toplevel, &geo);
