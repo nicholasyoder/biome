@@ -1,5 +1,5 @@
 Name:           biome
-Version:        0.8.0
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Fixed-policy Wayland compositor for Forest
 
@@ -61,6 +61,21 @@ install -Dpm 0644 debian/man/biome.1 %{buildroot}%{_mandir}/man1/biome.1
 %{_datadir}/xdg-desktop-portal/portals/biome.portal
 
 %changelog
+* Thu Dec 31 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.9.0-1
+- Add multi-column and multi-row window snapping: drag onto interior window
+  seams or screen edges to fill available space or reflow into up to four equal
+  columns/rows (the top edge maximizes only when no windows are snapped), and
+  bind thirds or two-thirds widths in `[Keybindings]`
+- Resize snapped windows together: dragging a shared edge resizes the neighbors
+  too, and newly snapped windows fill the space that is left
+- Give shared screen corners to the first-created layer-shell panel instead of
+  the newest, matching sway
+- Support `[Theme] scale` and `text_scale` in `Biome.conf` (reloaded live),
+  scaling window decorations, menus, and the Alt-Tab switcher to follow
+  Forest's global UI size
+- Add drop shadows to floating windows, with color, opacity, blur and offset
+  set by the theme
+
 * Thu Dec 24 2026 Nicholas Yoder <nicholasyoder@proton.me> - 0.8.0-1
 - Add color management (`color-management-v1`) and opt-in HDR per output
   (`hdr=true` in `Biome.conf`)

@@ -39,10 +39,6 @@ session logs or design discussion.
   Forest-specific shortcut needs justification, not just convenience. Full
   reasoning in `docs/history.md`'s "Decoupling goal" section (2026-08-22).
 
-## 0.9.0 — decoration size & snapping (with Forest 0.17.0)
-
-Nothing left; release pending.
-
 ## 0.10.0 — touchpad gestures (with Forest 0.18.0)
 
 - **Touchpad gestures.** 3-finger swipes left/right to switch workspace, disabled

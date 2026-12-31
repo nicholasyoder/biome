@@ -1,7 +1,7 @@
 Changelog
 ============
 
-* Unreleased
+* Release 0.9.0 - 2026-12-31
   - Add multi-column and multi-row window snapping: drag onto interior window seams or screen edges to fill available space or reflow into up to four equal columns/rows (the top edge maximizes only when no windows are snapped), and bind thirds or two-thirds widths in `[Keybindings]`
   - Resize snapped windows together: dragging a shared edge resizes the neighbors too, and newly snapped windows fill the space that is left
   - Give shared screen corners to the first-created layer-shell panel instead of the newest, matching sway
